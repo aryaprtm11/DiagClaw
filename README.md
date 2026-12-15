@@ -73,13 +73,15 @@ Saat backend dinyalakan, skema dibuat otomatis dan data JSON lama diimpor satu k
 
 ## Deploy lewat Portainer
 
-Setiap push ke `master` menjalankan workflow **Publish DiagClaw image** di GitHub Actions. Tunggu sampai workflow berhasil dan image tersedia di `ghcr.io/aryaprtm11/diagclaw:latest`.
+Build image dari folder repo DiagClaw di server Docker yang dikelola Portainer.
 
-Untuk stack Git pada Docker Standalone, gunakan **Repository reference** `refs/heads/master` dan **Compose path** `compose.yml`. File ini menarik image dari registry sehingga Portainer Agent dapat menjalankan stack tanpa membangun Dockerfile di server target. Untuk stack yang sudah ada, gunakan **Pull and redeploy** setelah image tersedia. Docker Compose membaca `compose.override.yml` ketika kamu menjalankan `docker compose up --build` dari folder repo untuk pengembangan lokal.
+```sh
+docker build -t diagclaw:local .
+```
 
-Jika paket GitHub bersifat privat, tambahkan `ghcr.io` sebagai **Custom registry** di Portainer, gunakan nama pengguna GitHub dan token klasik dengan izin `read:packages` serta akses ke paket, lalu pilih registry tersebut pada stack. Isi `DIAGCLAW_IMAGE` bila kamu memakai image dari registry lain.
+Pada stack Git di Docker Standalone, gunakan **Repository reference** `refs/heads/master` dan **Compose path** `compose.yml`. Di pengaturan stack, hapus nilai `DIAGCLAW_IMAGE` atau `DIAGCLAW_PULL_POLICY` dari konfigurasi registry sebelumnya agar Portainer memakai image lokal. Pilih **Pull and redeploy** dengan opsi **Re-pull image** dimatikan. Untuk memperbarui aplikasi, ambil kode terbaru dan build kembali image di server Docker sebelum redeploy.
 
-Jika GitHub Actions belum dapat menerbitkan image dan kamu punya akses ke terminal server Docker target, jalankan `docker build -t diagclaw:local .` dari folder repo DiagClaw di server tersebut. Pada stack Docker Standalone, set `DIAGCLAW_IMAGE=diagclaw:local` dan `DIAGCLAW_PULL_POLICY=never`, lalu pilih **Pull and redeploy** dengan opsi **Re-pull image** tidak dicentang. Ulangi build di server target sebelum menerapkan versi aplikasi berikutnya.
+Untuk pengembangan, `docker compose up --build` memakai `compose.override.yml` dan membangun image dari kode lokal.
 
 ## Penyimpanan server
 
