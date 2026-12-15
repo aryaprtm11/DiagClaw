@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -66,6 +67,7 @@ type attempt struct {
 
 type authentication struct {
 	path          string
+	database      *postgresStore
 	secureCookies bool
 	mu            sync.RWMutex
 	state         authState
@@ -75,27 +77,39 @@ type authentication struct {
 	hashSlots     chan struct{}
 }
 
-func newAuthentication(path string, secureCookies bool) (*authentication, error) {
+func newAuthentication(path string, secureCookies bool, database *postgresStore) (*authentication, error) {
 	auth := &authentication{
-		path: path, secureCookies: secureCookies,
+		path: path, secureCookies: secureCookies, database: database,
 		attempts: make(map[string]attempt), hashSlots: make(chan struct{}, 4),
 	}
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	if err == nil {
-		if err := json.Unmarshal(data, &auth.state); err != nil {
+	if database == nil {
+		state, err := readAuthState(path)
+		if err != nil {
 			return nil, err
 		}
-	}
-	if auth.state.Accounts == nil {
-		auth.state.Accounts = make(map[string]account)
-	}
-	if auth.state.Sessions == nil {
-		auth.state.Sessions = make(map[string]sessionEntry)
+		auth.state = state
 	}
 	return auth, nil
+}
+
+func readAuthState(path string) (authState, error) {
+	var state authState
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return state, err
+	}
+	if err == nil {
+		if err := json.Unmarshal(data, &state); err != nil {
+			return state, err
+		}
+	}
+	if state.Accounts == nil {
+		state.Accounts = make(map[string]account)
+	}
+	if state.Sessions == nil {
+		state.Sessions = make(map[string]sessionEntry)
+	}
+	return state, nil
 }
 
 func (a *authentication) serve(w http.ResponseWriter, r *http.Request) error {
@@ -105,7 +119,10 @@ func (a *authentication) serve(w http.ResponseWriter, r *http.Request) error {
 			w.Header().Set("Allow", "GET")
 			return problem(http.StatusMethodNotAllowed, "Method not allowed.")
 		}
-		view, ok := a.current(r)
+		view, ok, err := a.current(r)
+		if err != nil {
+			return err
+		}
 		if !ok {
 			return problem(http.StatusUnauthorized, "Sign in to continue.")
 		}
@@ -125,19 +142,22 @@ func (a *authentication) serve(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (a *authentication) current(r *http.Request) (sessionView, bool) {
+func (a *authentication) current(r *http.Request) (sessionView, bool, error) {
 	key := sessionKey(r)
 	if key == "" {
-		return sessionView{}, false
+		return sessionView{}, false, nil
+	}
+	if a.database != nil {
+		return a.database.session(r.Context(), key)
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	entry, ok := a.state.Sessions[key]
 	if !ok || !time.Now().Before(entry.ExpiresAt) {
-		return sessionView{}, false
+		return sessionView{}, false, nil
 	}
 	user, ok := a.state.Accounts[entry.Email]
-	return sessionView{User: user.profile, ExpiresAt: entry.ExpiresAt}, ok
+	return sessionView{User: user.profile, ExpiresAt: entry.ExpiresAt}, ok, nil
 }
 
 func sessionKey(r *http.Request) string {
@@ -225,9 +245,10 @@ func (a *authentication) credentials(w http.ResponseWriter, r *http.Request, reg
 		return problem(http.StatusTooManyRequests, "Too many requests. Wait a moment and try again.")
 	}
 
-	a.mu.RLock()
-	user, found := a.state.Accounts[email]
-	a.mu.RUnlock()
+	user, found, err := a.account(r.Context(), email)
+	if err != nil {
+		return err
+	}
 	if register {
 		if found {
 			return problem(http.StatusConflict, "Registration could not be completed with this email.")
@@ -252,59 +273,92 @@ func (a *authentication) credentials(w http.ResponseWriter, r *http.Request, reg
 	return a.issue(w, r, user, register)
 }
 
+func (a *authentication) account(ctx context.Context, email string) (account, bool, error) {
+	if a.database != nil {
+		return a.database.account(ctx, email)
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	user, found := a.state.Accounts[email]
+	return user, found, nil
+}
+
 func (a *authentication) issue(w http.ResponseWriter, r *http.Request, user account, register bool) error {
 	var random [32]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return err
 	}
 	token := base64.RawURLEncoding.EncodeToString(random[:])
+	now := time.Now().UTC()
+	expires := now.Add(sessionDuration)
+	key, replaced := digestToken(token), sessionKey(r)
+	if a.database != nil {
+		if err := a.database.issueSession(r.Context(), user, register, key, replaced, expires); err != nil {
+			return err
+		}
+	} else if err := a.issueFileSession(user, register, key, replaced, now, expires); err != nil {
+		return err
+	}
+	status := http.StatusOK
+	if register {
+		status = http.StatusCreated
+	}
+	a.cookie(w, r, token, expires, int(sessionDuration/time.Second))
+	writeJSON(w, status, sessionView{User: user.profile, ExpiresAt: expires})
+	return nil
+}
+
+func (a *authentication) issueFileSession(user account, register bool, key, replaced string, now, expires time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	next := a.state
-	status := http.StatusOK
 	if register {
 		if _, exists := a.state.Accounts[user.Email]; exists {
 			return problem(http.StatusConflict, "Registration could not be completed with this email.")
 		}
 		next.Accounts = maps.Clone(a.state.Accounts)
 		next.Accounts[user.Email] = user
-		status = http.StatusCreated
 	}
-	now := time.Now().UTC()
 	next.Sessions = make(map[string]sessionEntry, len(a.state.Sessions)+1)
-	replaced := sessionKey(r)
 	for key, entry := range a.state.Sessions {
 		if key != replaced && now.Before(entry.ExpiresAt) {
 			next.Sessions[key] = entry
 		}
 	}
-	expires := now.Add(sessionDuration)
-	next.Sessions[digestToken(token)] = sessionEntry{Email: user.Email, ExpiresAt: expires}
+	next.Sessions[key] = sessionEntry{Email: user.Email, ExpiresAt: expires}
 	if err := writeJSONFile(a.path, next); err != nil {
 		return err
 	}
 	a.state = next
-	a.cookie(w, r, token, expires, int(sessionDuration/time.Second))
-	writeJSON(w, status, sessionView{User: user.profile, ExpiresAt: expires})
 	return nil
 }
 
 func (a *authentication) logout(w http.ResponseWriter, r *http.Request) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	if key := sessionKey(r); key != "" {
-		if _, exists := a.state.Sessions[key]; exists {
-			next := a.state
-			next.Sessions = maps.Clone(a.state.Sessions)
-			delete(next.Sessions, key)
-			if err := writeJSONFile(a.path, next); err != nil {
-				return err
-			}
-			a.state = next
+		if err := a.revokeSession(r.Context(), key); err != nil {
+			return err
 		}
 	}
 	a.cookie(w, r, "", time.Unix(0, 0), -1)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return nil
+}
+
+func (a *authentication) revokeSession(ctx context.Context, key string) error {
+	if a.database != nil {
+		return a.database.revokeSession(ctx, key)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, exists := a.state.Sessions[key]; exists {
+		next := a.state
+		next.Sessions = maps.Clone(a.state.Sessions)
+		delete(next.Sessions, key)
+		if err := writeJSONFile(a.path, next); err != nil {
+			return err
+		}
+		a.state = next
+	}
 	return nil
 }
 

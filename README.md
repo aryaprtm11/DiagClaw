@@ -25,6 +25,8 @@ go run .
 
 Buka [DiagClaw](http://127.0.0.1:4173/), pilih **Create an account**, lalu masuk ke workspace. Gunakan [halaman login](http://127.0.0.1:4173/login) untuk akun yang sudah ada.
 
+Untuk menjalankan aplikasi dengan PostgreSQL, ikuti [konfigurasi PostgreSQL](#postgresql) di bawah.
+
 Draft dan favorit disimpan per akun di browser. Jika ada draft dari versi sebelum login, draft itu disalin ke akun pertama yang membuka workspace pada alamat dan profil browser yang sama. Salinan lama tetap tersedia di penyimpanan browser. Akun yang sudah pernah masuk di browser itu dapat membuka workspace offline selama sesi belum kedaluwarsa.
 
 - Buka **Components** dari toolbar atau tekan **/**. Klik atau tarik komponen ke kanvas. Pilih alat **Connect** dan klik komponen sumber lalu tujuan.
@@ -39,7 +41,35 @@ Draft dan favorit disimpan per akun di browser. Jika ada draft dari versi sebelu
 2. Pilih **Invite → Copy link**. Pengguna yang membuka tautan dan masuk ke akun DiagClaw dapat langsung mengedit.
 3. Buka kembali board dari **Shared boards** di beranda. Saat board dibuka bersama, perubahan dan kursor berlabel nama terlihat langsung.
 
-Semua peserta perlu memakai alamat server DiagClaw yang sama dan dapat dijangkau dari perangkat masing-masing. Fitur ini memakai login DiagClaw. Data board bersama disimpan di `collaboration/rooms` di bawah direktori penyimpanan server.
+Semua peserta perlu memakai alamat server DiagClaw yang sama dan dapat dijangkau dari perangkat masing-masing. Fitur ini memakai login DiagClaw. Kursor dan daftar peserta aktif dikirim langsung oleh satu proses backend. Jalankan satu instans backend agar semua peserta menerima perubahan dan kursor secara langsung.
+
+## PostgreSQL
+
+Docker Compose menjalankan DiagClaw dan PostgreSQL. Buka [DiagClaw](http://127.0.0.1:4173/) setelah kedua layanan siap.
+
+```powershell
+docker compose up --build
+```
+
+PostgreSQL menyimpan akun, sesi login, board bersama, undangan, dan snapshot server secara persisten di volume `postgres-data`. Draft pribadi dan favorit tetap tersimpan di IndexedDB supaya bisa dipakai offline. Compose memakai kata sandi lokal bawaan `diagclaw-local`. Untuk instalasi selain pengembangan lokal, set `DIAGCLAW_POSTGRES_PASSWORD` sebelum volume pertama kali dibuat.
+
+Jika PostgreSQL sudah berjalan sendiri, buat role login dan database sebagai administrator PostgreSQL. Perintah berikut dijalankan di `psql`. Perintah `\password` meminta kata sandi secara interaktif.
+
+```sql
+CREATE ROLE diagclaw LOGIN;
+\password diagclaw
+CREATE DATABASE diagclaw OWNER diagclaw;
+```
+
+Lalu jalankan backend dari folder proyek dengan mengisi kata sandi role PostgreSQL tersebut. Untuk server PostgreSQL jarak jauh, gunakan pengaturan TLS yang sesuai dengan server.
+
+```powershell
+$env:PGPASSWORD = 'kata-sandi-role-di-postgresql'
+$env:DATABASE_URL = 'postgres://diagclaw@127.0.0.1:5432/diagclaw?sslmode=disable'
+go -C backend run .
+```
+
+Saat backend dinyalakan, skema dibuat otomatis dan data JSON lama diimpor satu kali dalam satu transaksi. Hentikan backend lama sebelum menjalankan migrasi agar semua perubahan terakhir ikut terbaca. Backend membaca `.diagram-data` secara default, atau direktori yang dipilih lewat `DIAGRAM_IC_STORAGE_DIR`. Pengguna Compose dengan data lama dapat memakai kembali volume `diagram-data` yang sama. File sumber tetap tersedia setelah impor. Bila `DATABASE_URL` kosong, backend tetap memakai penyimpanan JSON lokal. Bila koneksi PostgreSQL gagal saat startup, backend berhenti dengan pesan kesalahan.
 
 ## Penyimpanan server
 
@@ -52,9 +82,7 @@ $env:DIAGRAM_IC_TOKEN = (node -e "console.log(require('node:crypto').randomBytes
 go -C backend run .
 ```
 
-Data akun dan sesi berada di `.diagram-data/auth`. Diagram di server berada di `.diagram-data` secara default, dan Go bisa membaca file diagram yang dibuat versi sebelumnya. Atur `DIAGRAM_IC_STORAGE_DIR` untuk memilih lokasi lain, dan batasi akses ke cadangan folder ini. Untuk deployment di balik reverse proxy HTTPS, tetapkan `DIAGRAM_IC_SECURE_COOKIES=true` dan teruskan host publik ke Go.
-
-`docker compose up --build` juga menjalankan aplikasi di port 4173. Compose membaca `DIAGRAM_IC_TOKEN` dari lingkungan dan menyimpan snapshot server di volume `diagram-data`.
+Docker Compose membaca `DIAGRAM_IC_TOKEN` dari lingkungan. Untuk deployment di balik reverse proxy HTTPS, tetapkan `DIAGRAM_IC_SECURE_COOKIES=true` dan teruskan host publik ke Go.
 
 ## Mode pengembangan
 
@@ -79,3 +107,5 @@ go -C backend test ./...
 ```
 
 Tes mencakup impor dengan ID baru, kompatibilitas model FossFLOW, ikon kustom, SVG, autentikasi, pemulihan revisi, serta edit bersamaan dan sinkronisasi kursor di board bersama.
+
+Set `DIAGCLAW_TEST_DATABASE_URL` ke URL PostgreSQL untuk menyertakan tes migrasi dan persistensi. Tes ini memakai skema sementara pada database tersebut.

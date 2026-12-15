@@ -20,7 +20,7 @@ var testCredentials = map[string]string{
 
 func testHandler(t *testing.T, directory string, secure bool, frontend fs.FS) http.Handler {
 	t.Helper()
-	auth, err := newAuthentication(filepath.Join(directory, "auth", "accounts.json"), secure)
+	auth, err := newAuthentication(filepath.Join(directory, "auth", "accounts.json"), secure, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestBlockedCrossOriginAndRepeatedAuthRequests(t *testing.T) {
 		t.Fatalf("cross-origin auth write returned %d", response.Code)
 	}
 
-	auth, err := newAuthentication(filepath.Join(directory, "auth", "limits.json"), false)
+	auth, err := newAuthentication(filepath.Join(directory, "auth", "limits.json"), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

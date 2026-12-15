@@ -4,10 +4,30 @@ services:
     ports:
       - "127.0.0.1:4173:3000"
     environment:
+      DATABASE_URL: "${DATABASE_URL:-postgres://diagclaw@postgres:5432/diagclaw?sslmode=disable}"
+      PGPASSWORD: "${DIAGCLAW_POSTGRES_PASSWORD:-diagclaw-local}"
       DIAGRAM_IC_TOKEN: "${DIAGRAM_IC_TOKEN:-}"
       DIAGRAM_IC_SECURE_COOKIES: "${DIAGRAM_IC_SECURE_COOKIES:-false}"
+    depends_on:
+      postgres:
+        condition: service_healthy
     volumes:
-      - diagram-data:/data
+      - diagram-data:/data:ro
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: diagclaw
+      POSTGRES_DB: diagclaw
+      POSTGRES_PASSWORD: "${DIAGCLAW_POSTGRES_PASSWORD:-diagclaw-local}"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "diagclaw", "-d", "diagclaw"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes:
+      - postgres-data:/var/lib/postgresql
 
 volumes:
   diagram-data:
+  postgres-data:

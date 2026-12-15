@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io/fs"
 	"log"
 	"net"
@@ -18,7 +19,18 @@ func main() {
 	}
 	data := env("DIAGRAM_IC_STORAGE_DIR", "../.diagram-data")
 	store := newStorage(data, token)
-	auth, err := newAuthentication(filepath.Join(data, "auth", "accounts.json"), os.Getenv("DIAGRAM_IC_SECURE_COOKIES") == "true")
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		database, err := openPostgres(ctx, dsn, data)
+		cancel()
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer database.Close()
+		store.database = database
+		log.Print("PostgreSQL storage enabled")
+	}
+	auth, err := newAuthentication(filepath.Join(data, "auth", "accounts.json"), os.Getenv("DIAGRAM_IC_SECURE_COOKIES") == "true", store.database)
 	if err != nil {
 		log.Fatalf("Open authentication data: %v", err)
 	}
@@ -44,7 +56,7 @@ func env(name, fallback string) string {
 
 func newHandler(store *storage, auth *authentication, frontend fs.FS) http.Handler {
 	origin := http.NewCrossOriginProtection()
-	boards := newCollaboration(filepath.Join(store.directory, "collaboration", "rooms"))
+	boards := newCollaboration(filepath.Join(store.directory, "collaboration", "rooms"), store.database)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -62,7 +74,10 @@ func newHandler(store *storage, auth *authentication, frontend fs.FS) http.Handl
 			case r.URL.Path == collaborationPath || strings.HasPrefix(r.URL.Path, collaborationPath+"/"):
 				err = boards.serve(w, r, auth)
 			case r.URL.Path == storagePath || strings.HasPrefix(r.URL.Path, storagePath+"/"):
-				if _, ok := auth.current(r); !ok {
+				_, ok, authErr := auth.current(r)
+				if authErr != nil {
+					err = authErr
+				} else if !ok {
 					err = problem(http.StatusUnauthorized, "Sign in to continue.")
 				} else {
 					err = store.serve(w, r)

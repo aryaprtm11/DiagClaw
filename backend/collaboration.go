@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
@@ -80,43 +81,107 @@ type roomEvent struct {
 }
 
 type liveRoom struct {
-	mu      sync.Mutex
-	record  roomRecord
-	streams map[string]*subscriber
+	mu         sync.Mutex
+	record     roomRecord
+	generation int64
+	streams    map[string]*subscriber
 }
 
 type collaboration struct {
 	directory string
+	database  *postgresStore
 	mu        sync.Mutex
 	rooms     map[string]*liveRoom
 }
 
-func newCollaboration(directory string) *collaboration {
-	return &collaboration{directory: directory, rooms: make(map[string]*liveRoom)}
+func newCollaboration(directory string, database *postgresStore) *collaboration {
+	return &collaboration{directory: directory, database: database, rooms: make(map[string]*liveRoom)}
 }
 
 func (c *collaboration) path(id string) string { return filepath.Join(c.directory, id+".json") }
 
-func (c *collaboration) room(id string) (*liveRoom, error) {
+func (c *collaboration) room(ctx context.Context, id string) (*liveRoom, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if room := c.rooms[id]; room != nil {
+	room := c.rooms[id]
+	c.mu.Unlock()
+	if room != nil {
 		return room, nil
 	}
-	var record roomRecord
-	data, err := os.ReadFile(c.path(id))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, problem(http.StatusNotFound, "Shared board not found.")
+	var value roomRecord
+	var generation int64
+	var err error
+	if c.database != nil {
+		value, generation, err = c.database.readRoom(ctx, id)
+	} else {
+		value, err = readRoomFile(c.directory, id)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(data, &record); err != nil {
-		return nil, err
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if room = c.rooms[id]; room == nil {
+		room = &liveRoom{record: value, generation: generation, streams: make(map[string]*subscriber)}
+		c.rooms[id] = room
 	}
-	room := &liveRoom{record: record, streams: make(map[string]*subscriber)}
-	c.rooms[id] = room
 	return room, nil
+}
+
+func readRoomFile(directory, id string) (roomRecord, error) {
+	var value roomRecord
+	data, err := os.ReadFile(filepath.Join(directory, id+".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return value, problem(http.StatusNotFound, "Shared board not found.")
+	}
+	if err != nil {
+		return value, err
+	}
+	err = json.Unmarshal(data, &value)
+	return value, err
+}
+
+func (c *collaboration) refreshRoom(ctx context.Context, room *liveRoom) error {
+	if c.database == nil {
+		return nil
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	var generation int64
+	err := c.database.QueryRowContext(ctx, "SELECT generation FROM diagclaw_rooms WHERE id = $1", room.record.ID).Scan(&generation)
+	if err != nil || room.generation == generation {
+		return err
+	}
+	value, generation, err := c.database.readRoom(ctx, room.record.ID)
+	if err != nil {
+		return err
+	}
+	if value.Revision != room.record.Revision {
+		// Reconnected streams receive the latest board and their acknowledged edit sequence.
+		for id, stream := range room.streams {
+			delete(room.streams, id)
+			close(stream.events)
+		}
+	}
+	room.record, room.generation = value, generation
+	return nil
+}
+
+// The caller holds room.mu to keep durable writes and stream events in order.
+func (c *collaboration) saveRoom(ctx context.Context, room *liveRoom, value roomRecord) error {
+	if c.database != nil {
+		saved, err := c.database.writeRoom(ctx, value, room.generation)
+		if err != nil {
+			return err
+		}
+		if !saved {
+			return problem(http.StatusConflict, "Reconnect to get the latest board state.")
+		}
+		room.generation++
+	} else if err := writeJSONFile(c.path(value.ID), value); err != nil {
+		return err
+	}
+	room.record = value
+	return nil
 }
 
 func readRoomInput(w http.ResponseWriter, r *http.Request, input any, maxBytes int64) error {
@@ -142,7 +207,10 @@ func (r roomRecord) summary(user string) roomSummary {
 }
 
 func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *authentication) error {
-	session, ok := auth.current(r)
+	session, ok, err := auth.current(r)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return problem(http.StatusUnauthorized, "Sign in to collaborate.")
 	}
@@ -150,7 +218,7 @@ func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *auth
 	if r.URL.Path == collaborationPath {
 		switch r.Method {
 		case http.MethodGet:
-			return c.list(w, user.ID)
+			return c.list(w, r.Context(), user.ID)
 		case http.MethodPost:
 			return c.create(w, r, user.ID)
 		default:
@@ -161,9 +229,14 @@ func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *auth
 	if len(parts) < 1 || len(parts) > 2 || !diagramID.MatchString(parts[0]) {
 		return problem(http.StatusNotFound, "Shared board not found.")
 	}
-	room, err := c.room(parts[0])
+	room, err := c.room(r.Context(), parts[0])
 	if err != nil {
 		return err
+	}
+	if len(parts) == 1 || parts[1] != "cursor" {
+		if err := c.refreshRoom(r.Context(), room); err != nil {
+			return err
+		}
 	}
 	if len(parts) == 2 && parts[1] == "join" && r.Method == http.MethodPost {
 		return c.join(w, r, room, user.ID)
@@ -184,7 +257,7 @@ func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *auth
 	if len(parts) == 2 {
 		switch {
 		case parts[1] == "invite" && r.Method == http.MethodPost:
-			return c.invite(w, room, user.ID)
+			return c.invite(w, r.Context(), room, user.ID)
 		case parts[1] == "events" && r.Method == http.MethodGet:
 			return streamRoom(w, r, room, user, auth)
 		case parts[1] == "changes" && r.Method == http.MethodPost:
@@ -213,25 +286,35 @@ func (c *collaboration) create(w http.ResponseWriter, r *http.Request, user stri
 		Members: map[string]bool{user: true}, Clients: make(map[string]client),
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	if err := writeJSONFile(c.path(record.ID), record); err != nil {
+	var err error
+	if c.database != nil {
+		err = insertPostgresRoom(r.Context(), c.database, record, false)
+	} else {
+		err = writeJSONFile(c.path(record.ID), record)
+	}
+	if err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"id": record.ID, "invite": invite})
 	return nil
 }
 
-func (c *collaboration) list(w http.ResponseWriter, user string) error {
-	entries, err := os.ReadDir(c.directory)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+func (c *collaboration) list(w http.ResponseWriter, ctx context.Context, user string) error {
+	if c.database != nil {
+		rooms, err := c.database.listRooms(ctx, user)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"rooms": rooms})
+		return nil
+	}
+	ids, err := legacyJSONIDs(c.directory)
+	if err != nil {
 		return err
 	}
 	rooms := make([]roomSummary, 0)
-	for _, entry := range entries {
-		id, ok := strings.CutSuffix(entry.Name(), ".json")
-		if !ok || !entry.Type().IsRegular() || !diagramID.MatchString(id) {
-			continue
-		}
-		room, err := c.room(id)
+	for _, id := range ids {
+		room, err := c.room(ctx, id)
 		if err != nil {
 			continue
 		}
@@ -262,16 +345,15 @@ func (c *collaboration) join(w http.ResponseWriter, r *http.Request, room *liveR
 		next := room.record
 		next.Members = maps.Clone(next.Members)
 		next.Members[user] = true
-		if err := writeJSONFile(c.path(next.ID), next); err != nil {
+		if err := c.saveRoom(r.Context(), room, next); err != nil {
 			return err
 		}
-		room.record = next
 	}
 	writeJSON(w, http.StatusOK, room.record.summary(user))
 	return nil
 }
 
-func (c *collaboration) invite(w http.ResponseWriter, room *liveRoom, user string) error {
+func (c *collaboration) invite(w http.ResponseWriter, ctx context.Context, room *liveRoom, user string) error {
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	if room.record.Owner != user {
@@ -280,10 +362,9 @@ func (c *collaboration) invite(w http.ResponseWriter, room *liveRoom, user strin
 	invite := rand.Text() + rand.Text()
 	next := room.record
 	next.InviteHash = digestToken(invite)
-	if err := writeJSONFile(c.path(next.ID), next); err != nil {
+	if err := c.saveRoom(ctx, room, next); err != nil {
 		return err
 	}
-	room.record = next
 	writeJSON(w, http.StatusOK, map[string]string{"id": next.ID, "invite": invite})
 	return nil
 }
@@ -323,10 +404,9 @@ func (c *collaboration) edit(w http.ResponseWriter, r *http.Request, room *liveR
 		current.Clients = make(map[string]client)
 	}
 	current.Clients[input.ClientID] = client{User: user, Seq: input.Sequence}
-	if err := writeJSONFile(c.path(current.ID), current); err != nil {
+	if err := c.saveRoom(r.Context(), room, current); err != nil {
 		return err
 	}
-	room.record = current
 	room.broadcast("edit", struct {
 		editBatch
 		Revision int64 `json:"revision"`
@@ -467,7 +547,7 @@ func streamRoom(w http.ResponseWriter, r *http.Request, room *liveRoom, user pro
 		case <-r.Context().Done():
 			return nil
 		case <-heartbeat.C:
-			if _, ok := auth.current(r); !ok || !send(": heartbeat\n\n") {
+			if _, ok, err := auth.current(r); err != nil || !ok || !send(": heartbeat\n\n") {
 				return nil
 			}
 		case event, ok := <-stream.events:

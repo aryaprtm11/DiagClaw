@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -57,6 +58,7 @@ func writeFailure(w http.ResponseWriter, err error) {
 
 type storage struct {
 	directory string
+	database  *postgresStore
 	enabled   bool
 	authHash  [sha256.Size]byte
 	mutex     sync.RWMutex
@@ -115,7 +117,7 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request) error {
 		return problem(http.StatusUnauthorized, "A valid server storage token is required.")
 	}
 	if path == storagePath && r.Method == http.MethodGet {
-		return s.list(w)
+		return s.list(w, r.Context())
 	}
 
 	parts := strings.Split(strings.TrimPrefix(path, storagePath+"/"), "/")
@@ -128,14 +130,14 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request) error {
 		if err != nil || revision <= 0 || revision > maxRevision || strconv.FormatInt(revision, 10) != parts[2] {
 			return problem(http.StatusNotFound, "Backup revision not found.")
 		}
-		return s.get(w, id, revision)
+		return s.get(w, r.Context(), id, revision)
 	}
 	if len(parts) != 1 {
 		return problem(http.StatusNotFound, "Storage route not found.")
 	}
 	switch r.Method {
 	case http.MethodGet:
-		return s.get(w, id, 0)
+		return s.get(w, r.Context(), id, 0)
 	case http.MethodPut, http.MethodPatch:
 		return s.update(w, r, id)
 	default:
@@ -144,21 +146,24 @@ func (s *storage) serve(w http.ResponseWriter, r *http.Request) error {
 	}
 }
 
-func (s *storage) list(w http.ResponseWriter) error {
+func (s *storage) list(w http.ResponseWriter, ctx context.Context) error {
+	if s.database != nil {
+		diagrams, err := s.database.listSnapshots(ctx)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"diagrams": diagrams})
+		return nil
+	}
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
-	entries, err := os.ReadDir(s.directory)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	ids, err := legacyJSONIDs(s.directory)
+	if err != nil {
 		return err
 	}
-	diagrams := make([]listing, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.Name()
-		id := strings.TrimSuffix(name, ".json")
-		if id == name || !diagramID.MatchString(id) || !entry.Type().IsRegular() {
-			continue
-		}
-		current, err := s.read(id)
+	diagrams := make([]listing, 0, len(ids))
+	for _, id := range ids {
+		current, err := readSnapshotFile(s.directory, id)
 		if err != nil {
 			log.Printf("Skipping unreadable diagram %s: %v", id, err)
 			continue
@@ -173,9 +178,9 @@ func (s *storage) list(w http.ResponseWriter) error {
 	return nil
 }
 
-func (s *storage) get(w http.ResponseWriter, id string, revision int64) error {
+func (s *storage) get(w http.ResponseWriter, ctx context.Context, id string, revision int64) error {
 	s.mutex.RLock()
-	current, err := s.read(id)
+	current, err := s.read(ctx, id)
 	s.mutex.RUnlock()
 	if err != nil {
 		return err
@@ -266,7 +271,7 @@ func (s *storage) update(w http.ResponseWriter, r *http.Request, id string) erro
 
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	current, err := s.read(id)
+	current, err := s.read(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -296,15 +301,22 @@ func (s *storage) update(w http.ResponseWriter, r *http.Request, id string) erro
 		current.Diagram = input.Diagram
 	}
 	current.Revision++
-	if err := s.write(id, current); err != nil {
+	if err := s.write(r.Context(), id, *input.Revision, current); err != nil {
 		return err
 	}
 	writeJSON(w, status, map[string]any{"revision": current.Revision, "archived": current.Archived})
 	return nil
 }
 
-func (s *storage) read(id string) (*record, error) {
-	data, err := os.ReadFile(filepath.Join(s.directory, id+".json"))
+func (s *storage) read(ctx context.Context, id string) (*record, error) {
+	if s.database != nil {
+		return s.database.readSnapshot(ctx, id)
+	}
+	return readSnapshotFile(s.directory, id)
+}
+
+func readSnapshotFile(directory, id string) (*record, error) {
+	data, err := os.ReadFile(filepath.Join(directory, id+".json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -318,7 +330,17 @@ func (s *storage) read(id string) (*record, error) {
 	return &value, nil
 }
 
-func (s *storage) write(id string, value *record) error {
+func (s *storage) write(ctx context.Context, id string, expected int64, value *record) error {
+	if s.database != nil {
+		saved, err := s.database.writeSnapshot(ctx, id, expected, value)
+		if err != nil {
+			return err
+		}
+		if !saved {
+			return problem(http.StatusConflict, "The server has a newer version. Reopen it or publish a new copy.")
+		}
+		return nil
+	}
 	return writeJSONFile(filepath.Join(s.directory, id+".json"), value)
 }
 
