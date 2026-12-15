@@ -79,6 +79,8 @@ Untuk stack Git pada Docker Standalone, gunakan **Repository reference** `refs/h
 
 Jika paket GitHub bersifat privat, tambahkan `ghcr.io` sebagai **Custom registry** di Portainer, gunakan nama pengguna GitHub dan token klasik dengan izin `read:packages` serta akses ke paket, lalu pilih registry tersebut pada stack. Isi `DIAGCLAW_IMAGE` bila kamu memakai image dari registry lain.
 
+Jika GitHub Actions belum dapat menerbitkan image dan kamu punya akses ke terminal server Docker target, jalankan `docker build -t diagclaw:local .` dari folder repo DiagClaw di server tersebut. Pada stack Docker Standalone, set `DIAGCLAW_IMAGE=diagclaw:local` dan `DIAGCLAW_PULL_POLICY=never`, lalu pilih **Pull and redeploy** dengan opsi **Re-pull image** tidak dicentang. Ulangi build di server target sebelum menerapkan versi aplikasi berikutnya.
+
 ## Penyimpanan server
 
 Penyimpanan opsional menyediakan ruang bersama untuk akun yang sudah masuk dan memiliki token akses. Server menyimpan snapshot dan tiga revisi sebelumnya. Menu **Server storage** menyediakan penerbitan snapshot, pengarsipan yang bisa dibatalkan, dan pemulihan versi sebelumnya sebagai dokumen lokal baru. Selama sesi server terhubung, perubahan dari dokumen yang diterbitkan atau dibuka dari server ikut disinkronkan. Penyimpanan lokal tetap berjalan saat jaringan putus. Konflik versi menjeda sinkronisasi dan perubahan lokal dapat diterbitkan sebagai salinan terpisah.
