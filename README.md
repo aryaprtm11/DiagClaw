@@ -79,6 +79,8 @@ Build image dari folder repo DiagClaw di server Docker yang dikelola Portainer.
 docker build -t diagclaw:local .
 ```
 
+Build backend mengunduh modul Go pada layer tersendiri, mencoba sumber modul langsung jika proxy gagal, dan mengulang unduhan saat terjadi gangguan. Dari terminal server Docker, gunakan `docker build --build-arg GOPROXY=direct -t diagclaw:local .` jika server dapat menjangkau repositori sumber secara langsung.
+
 Pada stack Git di Docker Standalone, gunakan **Repository reference** `refs/heads/master` dan **Compose path** `compose.yml`. Di pengaturan stack, hapus nilai `DIAGCLAW_IMAGE` atau `DIAGCLAW_PULL_POLICY` dari konfigurasi registry sebelumnya agar Portainer memakai image lokal. Pilih **Pull and redeploy** dengan opsi **Re-pull image** dimatikan. Untuk memperbarui aplikasi, ambil kode terbaru dan build kembali image di server Docker sebelum redeploy.
 
 Untuk pengembangan, `docker compose up --build` memakai `compose.override.yml` dan membangun image dari kode lokal.

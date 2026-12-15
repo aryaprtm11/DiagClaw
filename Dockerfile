@@ -7,8 +7,14 @@ RUN npm run build
 
 FROM golang:1.26-alpine AS backend
 WORKDIR /build
+RUN apk add --no-cache git
+ARG GOPROXY="https://proxy.golang.org|direct"
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download \
+    || (sleep 3 && go mod download) \
+    || (sleep 6 && go mod download)
 COPY backend/ ./
-RUN CGO_ENABLED=0 go build -trimpath -o /diagram-ic .
+RUN CGO_ENABLED=0 GOPROXY=off go build -mod=readonly -trimpath -o /diagram-ic .
 
 FROM alpine:3.22
 WORKDIR /app
