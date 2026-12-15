@@ -1,6 +1,6 @@
 services:
   diagram-ic:
-    image: "${DIAGCLAW_IMAGE:-diagclaw:local}"
+    image: "${DIAGCLAW_IMAGE:-ghcr.io/aryaprtm11/diagclaw:latest}"
     pull_policy: "${DIAGCLAW_PULL_POLICY:-never}"
     ports:
       - "127.0.0.1:4173:3000"
