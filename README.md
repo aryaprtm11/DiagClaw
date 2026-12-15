@@ -73,6 +73,21 @@ Saat backend dinyalakan, skema dibuat otomatis dan data JSON lama diimpor satu k
 
 ## Deploy lewat Portainer
 
+### Image dari GitHub Packages
+
+Push ke branch `master` menjalankan workflow **Publish DiagClaw image**. Workflow juga dapat dijalankan dari tab **Actions → Publish DiagClaw image → Run workflow** dengan memilih `master`. GitHub Actions menggunakan `GITHUB_TOKEN` bawaan untuk menerbitkan image Linux amd64 dan arm64 ke `ghcr.io/aryaprtm11/diagclaw` dengan tag `latest` dan SHA commit.
+
+Setelah workflow berhasil, atur image dan kebijakan pull lewat **Edit stack settings → Environment variables** pada stack DiagClaw.
+
+```dotenv
+DIAGCLAW_IMAGE=ghcr.io/aryaprtm11/diagclaw:latest
+DIAGCLAW_PULL_POLICY=always
+```
+
+Pakai `compose.yml` dari branch `master` lalu klik **Pull and redeploy**. Untuk paket privat, tambahkan `ghcr.io` sebagai **Custom registry** di Portainer dengan nama pengguna GitHub dan token klasik berizin `read:packages` dari akun yang punya akses ke paket. Pilih registry tersebut pada stack. Paket publik dapat ditarik tanpa login.
+
+### Image yang dibangun di server
+
 Build image dari folder repo DiagClaw di server Docker yang dikelola Portainer.
 
 ```sh
