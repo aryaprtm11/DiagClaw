@@ -71,6 +71,14 @@ go -C backend run .
 
 Saat backend dinyalakan, skema dibuat otomatis dan data JSON lama diimpor satu kali dalam satu transaksi. Hentikan backend lama sebelum menjalankan migrasi agar semua perubahan terakhir ikut terbaca. Backend membaca `.diagram-data` secara default, atau direktori yang dipilih lewat `DIAGRAM_IC_STORAGE_DIR`. Pengguna Compose dengan data lama dapat memakai kembali volume `diagram-data` yang sama. File sumber tetap tersedia setelah impor. Bila `DATABASE_URL` kosong, backend tetap memakai penyimpanan JSON lokal. Bila koneksi PostgreSQL gagal saat startup, backend berhenti dengan pesan kesalahan.
 
+## Deploy lewat Portainer
+
+Setiap push ke `master` menjalankan workflow **Publish DiagClaw image** di GitHub Actions. Tunggu sampai workflow berhasil dan image tersedia di `ghcr.io/aryaprtm11/diagclaw:latest`.
+
+Untuk stack Git pada Docker Standalone, gunakan **Repository reference** `refs/heads/master` dan **Compose path** `compose.yml`. File ini menarik image dari registry sehingga Portainer Agent dapat menjalankan stack tanpa membangun Dockerfile di server target. Untuk stack yang sudah ada, gunakan **Pull and redeploy** setelah image tersedia. Docker Compose membaca `compose.override.yml` ketika kamu menjalankan `docker compose up --build` dari folder repo untuk pengembangan lokal.
+
+Jika paket GitHub bersifat privat, tambahkan `ghcr.io` sebagai **Custom registry** di Portainer, gunakan nama pengguna GitHub dan token klasik dengan izin `read:packages` serta akses ke paket, lalu pilih registry tersebut pada stack. Isi `DIAGCLAW_IMAGE` bila kamu memakai image dari registry lain.
+
 ## Penyimpanan server
 
 Penyimpanan opsional menyediakan ruang bersama untuk akun yang sudah masuk dan memiliki token akses. Server menyimpan snapshot dan tiga revisi sebelumnya. Menu **Server storage** menyediakan penerbitan snapshot, pengarsipan yang bisa dibatalkan, dan pemulihan versi sebelumnya sebagai dokumen lokal baru. Selama sesi server terhubung, perubahan dari dokumen yang diterbitkan atau dibuka dari server ikut disinkronkan. Penyimpanan lokal tetap berjalan saat jaringan putus. Konflik versi menjeda sinkronisasi dan perubahan lokal dapat diterbitkan sebagai salinan terpisah.

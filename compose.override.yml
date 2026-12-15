@@ -1,0 +1,5 @@
+services:
+  diagram-ic:
+    image: diagclaw:local
+    build: .
+    pull_policy: build

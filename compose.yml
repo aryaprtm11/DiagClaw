@@ -1,6 +1,7 @@
 services:
   diagram-ic:
-    build: .
+    image: "${DIAGCLAW_IMAGE:-ghcr.io/aryaprtm11/diagclaw:latest}"
+    pull_policy: always
     ports:
       - "127.0.0.1:4173:3000"
     environment:
