@@ -1,0 +1,7 @@
+.git
+.diagram-data
+node_modules
+**/node_modules
+**/dist
+**/*.exe
+*.log

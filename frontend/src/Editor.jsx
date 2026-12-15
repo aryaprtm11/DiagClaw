@@ -1,0 +1,286 @@
+import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { componentAsset, componentScale, MAX_COMPONENT_SCALE, MIN_COMPONENT_SCALE } from './core.mjs';
+import { Icon } from './Icon.jsx';
+import { mountEditor } from './editor-controller.jsx';
+
+const emptyView = {
+  title: 'Untitled diagram', filters: [], components: [], groups: [], zoom: '100%',
+  libraryOpen: false, inspectorOpen: false, tab: 'components', saving: 'Saved locally',
+  workspace: 'Local workspace', tools: { name: 'select', grid: true }
+};
+
+const cursorColors = ['#aa3034', '#047993', '#9b4316', '#25754c', '#b13b61', '#3e5cb0'];
+const peerColor = (id) => cursorColors[Array.from(id).reduce((sum, char) => sum + char.charCodeAt(0), 0) % cursorColors.length];
+
+function initials(name) {
+  const words = name.trim().split(/\s+/);
+  if (words.length === 1) return Array.from(words[0]).slice(0, 2).join('').toUpperCase();
+  return (Array.from(words[0])[0] + Array.from(words.at(-1))[0]).toUpperCase();
+}
+
+function BoardPresence({ account, peers = [] }) {
+  const uniquePeers = new Map(peers.map(({ userId, name }) => [userId, name]));
+  uniquePeers.delete(account.id);
+  const participants = [[account.id, account.name], ...uniquePeers];
+  const extra = participants.slice(3);
+  const extraNames = extra.map(([, name]) => name).join(', ');
+
+  return <div className="collaboration-people" role="group" aria-label="People on this board">
+    {participants.slice(0, 3).map(([id, name]) => {
+      const label = id === account.id ? `${name} (you)` : name;
+      return <span key={id} className="collaboration-person" role="img" aria-label={label} title={label}
+        style={{ backgroundColor: peerColor(id) }}>{initials(name)}</span>;
+    })}
+    {extra.length > 0 && <span className="collaboration-person collaboration-overflow" role="img"
+      aria-label={extraNames} title={extraNames}>+{extra.length}</span>}
+  </div>;
+}
+
+function PeerCursors({ peers = [], scale = 1 }) {
+  return <g id="collaborator-cursors" pointerEvents="none" aria-hidden="true">
+    {peers.filter(({ visible }) => visible).map((peer) => {
+      const text = peer.name.length > 22 ? peer.name.slice(0, 21) + '…' : peer.name;
+      const color = peerColor(peer.userId);
+      return <g key={peer.clientId} data-peer-cursor={peer.name} transform={`translate(${peer.x} ${peer.y}) scale(${scale})`}>
+        <path d="M1 1L4 19L8 13L15 12Z" fill={color} stroke="white" strokeWidth="1.4" strokeLinejoin="round" />
+        <rect x="12" y="16" width={Math.max(32, text.length * 8 + 14)} height="21" rx="5" fill={color} />
+        <text x="19" y="30" fill="white" fontSize="11" fontWeight="650">{text}</text>
+      </g>;
+    })}
+  </g>;
+}
+
+function ToolButton({ icon, label, title = label, tool, action, pressed, disabled, className = '', children, ...props }) {
+  return <button className={'tool-button ' + className} data-tool={tool} data-action={action}
+    aria-label={label} title={title} aria-pressed={pressed} disabled={disabled} {...props}>
+    <Icon name={icon} />{children}</button>;
+}
+
+function FileControls({ account, view, onSignOut, signingOut }) {
+  const collaborationLabel = view.shared ? 'Invite' : 'Collaborate';
+  return <>
+    <header className="topbar" aria-label="Diagram">
+      <div className="document-control board-dock">
+        <a className="brand-mark" href="/" aria-label="DiagClaw home" title="Back to workspace"><img src="/logo.jpg" alt="" /></a>
+        <button className="document-title" id="diagram-title" data-action="rename" title="Rename diagram">{view.title}</button>
+        <button className="icon-button" id="board-menu-toggle" popoverTarget="board-menu" title="Diagram actions" aria-label="Diagram actions"><Icon name="chevron-down" /></button>
+      </div>
+      <div className="header-actions">
+        {view.shared ? <>
+          <span className="visually-hidden" id="save-status" role="status" title={view.saving}>{view.saving}</span>
+          {!view.roomLoading && !view.roomError && <BoardPresence account={account} peers={view.peers} />}
+        </> : <span className={'save-status board-dock' + (view.pending ? ' pending' : '') + (view.failed ? ' error' : '')}
+          id="save-status" role="status" title={view.saving}><span className="offline-dot" /><span className="save-text">{view.saving}</span></span>}
+        <button className="button board-collaborate" data-action="collaborate" aria-label={collaborationLabel} title={collaborationLabel}
+          disabled={view.roomLoading || Boolean(view.roomError)}><Icon name="users" /><span className="action-text">{collaborationLabel}</span></button>
+        <button className="button button-primary board-export" data-action="export" title="Export diagram" aria-label="Export diagram">
+          <Icon name="download" /><span className="action-text">Export</span></button>
+        <button className="icon-button board-dock panel-button" data-action="toggle-inspector" title="Toggle properties"
+          aria-label="Toggle properties" aria-controls="inspector" aria-expanded={view.inspectorOpen}><Icon name="sliders" /></button>
+      </div>
+    </header>
+    <div className="board-menu" id="board-menu" popover="auto" aria-label="Diagram actions">
+      {[['new', 'plus', 'New diagram'], ['import', 'upload', 'Import JSON'],
+        ['browse-layers', 'layers', 'Layers'], ['cloud', 'cloud', 'Server storage'],
+        ['help', 'help', 'Keyboard shortcuts']].filter(([action]) => !view.shared || action !== 'cloud').map(([action, icon, label]) => <button key={action}
+          className="board-menu-item" data-action={action}><Icon name={icon} />{label}</button>)}
+      <button className="board-menu-item" disabled={signingOut} onClick={onSignOut}><Icon name="sign-out" /> Sign out</button>
+    </div>
+  </>;
+}
+
+function Library({ view }) {
+  return <aside className={'library' + (view.libraryOpen ? ' show' : '')} id="library" aria-label="Workspace sidebar">
+    <header className="drawer-header"><h2>Library</h2><button className="icon-button" data-action="close-library"
+      aria-label="Close library" title="Close library"><Icon name="close" /></button></header>
+    <div className="library-tabs" role="tablist" aria-label="Diagram navigation">
+      {[['layers', 'layers', 'Layers'], ['components', 'container', 'Components']].map(([tab, icon, label]) => <button key={tab}
+        id={tab + '-tab'} data-library-tab={tab} role="tab" aria-selected={view.tab === tab}
+        aria-controls={tab + '-panel'} tabIndex={view.tab === tab ? 0 : -1}><Icon name={icon} />{label}</button>)}
+    </div>
+    <div className="library-content" id="components-panel" role="tabpanel" aria-labelledby="components-tab" hidden={view.tab !== 'components'}>
+      <div className="components-search">
+        <label className="search"><span data-icon="search"><Icon name="search" /></span>
+          <input id="search" placeholder="Find a component…" aria-label="Find a component" /><kbd>/</kbd></label>
+        <button className="icon-button" data-action="add-icon" title="Import custom icon" aria-label="Import custom icon"><Icon name="plus" /></button>
+      </div>
+      <div className="filters" id="filters" aria-label="Component categories">
+        {view.filters.map((name) => <button key={name} className={'filter' + (name === view.category ? ' active' : '')}
+          data-category={name} aria-pressed={name === view.category}>{name}</button>)}
+      </div>
+      <div className="palette" id="palette">
+        {view.components.length ? view.components.map((entry) => <button key={entry.id}
+          className={'component' + (view.placement === entry.id ? ' active' : '')} data-component={entry.id}
+          draggable aria-label={'Place ' + entry.label} title={'Click or drag to place ' + entry.label}>
+          <span className="asset-art"><img className="preview" src={entry.custom?.image || componentAsset(entry.id)} alt="" draggable={false} /></span>
+          <span className="asset-name">{entry.label}</span>
+        </button>) : <p className="palette-empty">No matching components.</p>}
+      </div>
+    </div>
+    <div className="layer-panel" id="layers-panel" role="tabpanel" aria-labelledby="layers-tab" hidden={view.tab !== 'layers'}>
+      <div id="layer-list">{view.groups.length ? view.groups.map(({ kind, name, open, rows }) => (
+        <details className="layer-group" data-layer-section={kind} key={kind} open={open}>
+          <summary><Icon name="chevron-right" size={12} /><span>{name}</span><small>{rows.length}</small></summary>
+          {rows.map(({ id, label, icon }) => {
+            const active = view.selected?.id === id && view.selected?.kind === kind;
+            return <button key={id} className={'layer-row' + (active ? ' active' : '')} data-layer-id={id}
+              data-layer-kind={kind} aria-pressed={active} title={label}><Icon name={icon} size={15} /><span>{label}</span></button>;
+          })}
+        </details>
+      )) : <p className="palette-empty">Layers appear as you add items.</p>}</div>
+    </div>
+    <footer className="side-footer"><span className="offline-dot" /><span id="workspace-status">{view.workspace}</span>
+      <button className="icon-button" data-action="help" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><Icon name="help" /></button>
+    </footer>
+  </aside>;
+}
+
+function Field({ label, name, value, type = 'text', min = -250, max = type === 'number' ? 250 : 80, step = .5, area }) {
+  return <label className="field">{label}
+    {type === 'color' ? <span className="color-control"><input data-field={name} type="color" defaultValue={value} /><output>{value}</output></span>
+      : area ? <textarea data-field={name} maxLength={max} defaultValue={value} />
+        : <input data-field={name} type={type} min={type === 'number' ? min : undefined} max={type === 'number' ? max : undefined}
+          step={type === 'number' ? step : undefined} maxLength={type === 'text' ? max : undefined} defaultValue={value} />}
+  </label>;
+}
+
+function Toggle({ label, name, value, icon }) {
+  return <label className="toggle-row"><span className="toggle-label"><Icon name={icon} size={14} />{label}</span>
+    <input className="toggle" type="checkbox" data-field={name} defaultChecked={value} /></label>;
+}
+
+function Properties({ panel, open }) {
+  const { kind, item, diagram, revision, shared } = panel || {};
+  const title = { nodes: 'Component', edges: 'Connector', notes: 'Note', groups: 'Group' }[kind];
+  const symbol = item?.type || { edges: 'connection', notes: 'note', groups: 'group' }[kind];
+  return <aside className={'inspector' + (open ? ' show' : '')} id="inspector" aria-label="Properties">
+    <header className="inspector-header"><Icon name="sliders" /><h2>Properties</h2>
+      <button className="icon-button" data-action="close-inspector" title="Close properties" aria-label="Close properties"><Icon name="close" /></button>
+    </header>
+    {diagram && <PropertiesFields key={revision} {...{ kind, item, diagram, title, symbol, shared }} />}
+  </aside>;
+}
+
+function PropertiesFields({ kind, item, diagram, title, symbol, shared }) {
+  if (!item) return <>
+    <section className="panel-section"><h3>Diagram</h3><Field label="Name" name="name" value={diagram.name} />
+      <Field label="Description" name="description" value={diagram.description} max={1000} area /></section>
+    <section className="panel-section"><h3>Canvas</h3><Toggle label="Show isometric grid" name="grid" value={diagram.grid} icon="grid" />
+      <Toggle label="Connector arrows" name="arrows" value={diagram.arrows} icon="arrow" /></section>
+    <section className="panel-section"><h3>Overview</h3><div className="stats">
+      <div className="stat"><span>Components</span><strong>{diagram.nodes.length}</strong></div>
+      <div className="stat"><span>Connections</span><strong>{diagram.edges.length}</strong></div>
+    </div></section>
+    <section className="panel-section"><div className="panel-actions">
+      <button className="button button-secondary" data-action="duplicate"><Icon name="copy" />{shared ? 'Save a local copy' : 'Duplicate'}</button>
+      {!shared && <button className="button button-secondary text-danger" data-action="delete-document" aria-label="Delete diagram" title="Delete diagram"><Icon name="trash" /></button>}
+    </div></section>
+  </>;
+  return <>
+    <section className="panel-section">
+      <div className="panel-intro"><span className="panel-intro-mark"><Icon name={symbol} /></span><strong>{title}</strong></div>
+      <Field label={kind === 'notes' ? 'Text' : 'Label'} name="label" value={item.label} area={kind === 'notes'} max={kind === 'notes' ? 110 : 60} />
+      {kind === 'nodes' && <>
+        <Field label="Subtitle" name="subtitle" value={item.subtitle} max={65} />
+        <Field label="Description" name="description" value={item.description} max={1000} area />
+        {diagram.icons.some(({ id }) => id === item.type) && <Toggle label="Lay icon on the grid" name="iconPlane" value={item.iconPlane} icon="grid" />}
+      </>}
+      <Field label="Color" name="color" value={item.color} type="color" />
+      {kind === 'edges' && <>
+        <label className="field">Line style<select data-field="style" defaultValue={item.style || 'SOLID'}>
+          <option value="SOLID">Solid</option><option value="DOTTED">Dotted</option><option value="DASHED">Dashed</option>
+        </select></label><Toggle label="Show arrow" name="arrow" value={item.arrow} icon="arrow" />
+      </>}
+    </section>
+    {kind !== 'edges' && <section className="panel-section"><h3>Position &amp; size</h3><div className="field-row">
+      <Field label="Grid X" name="x" value={item.x} type="number" /><Field label="Grid Y" name="y" value={item.y} type="number" />
+      {kind === 'nodes' && <Field label="Image size (%)" name="scale" value={Math.round(componentScale(item.scale) * 100)}
+        type="number" min={MIN_COMPONENT_SCALE * 100} max={MAX_COMPONENT_SCALE * 100} step={1} />}
+      {kind === 'groups' && <><Field label="Width" name="width" value={item.width} type="number" min={1} />
+        <Field label="Height" name="height" value={item.height} type="number" min={1} /></>}
+    </div></section>}
+    <section className="panel-section"><div className="panel-actions">
+      {kind !== 'edges' && <button className="button button-secondary" data-action="duplicate-selection"><Icon name="copy" />Duplicate</button>}
+      <button className="button button-secondary text-danger" data-action="delete-selection"><Icon name="trash" />Delete {title.toLowerCase()}</button>
+    </div></section>
+  </>;
+}
+
+function Board({ view }) {
+  const tool = (name, icon, label, title = label) => <ToolButton tool={name} icon={icon} label={label} title={title}
+    className={view.tools.name === name ? 'active' : ''} pressed={view.tools.name === name} />;
+  return <main className="canvas-area" id="canvas-area" aria-label="Diagram canvas">
+    <svg id="canvas" role="group" aria-label="Isometric diagram editor" tabIndex={0}>
+      <g id="grid-layer" pointerEvents="none"><rect id="grid-viewport" fill="url(#iso-grid)" /></g>
+      <g id="scene" fontFamily="Forum, Georgia, serif" />
+      <g id="resize-handles" aria-hidden="true" />
+      <g id="connection-preview" pointerEvents="none" className="connection-guide">
+        <path fill="none" stroke="var(--accent)" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" />
+        <circle r="4" fill="var(--accent)" stroke="#fff" strokeWidth="1.5" />
+      </g>
+      <g id="laser-trails" aria-hidden="true" pointerEvents="none" />
+      <PeerCursors peers={view.peers} scale={view.cursorScale} />
+    </svg>
+    <div className="workspace-toolbar board-dock" role="group" aria-label="Diagram tools">
+      {tool('select', 'cursor', 'Select', 'Select (V)')}{tool('hand', 'hand', 'Pan', 'Pan (H or Space)')}<i />
+      <ToolButton action="library" className="component-tool" icon="container" title="Find a component (/)"
+        label="Find a component" aria-controls="library" aria-expanded={view.libraryOpen}><span className="component-tool-label">Components</span></ToolButton>
+      {tool('connect', 'connection', 'Connect', 'Connect (C)')}{tool('note', 'note', 'Add note', 'Add note (T)')}
+      {tool('group', 'group', 'Add group', 'Add group (G)')}
+      {tool('laser', 'laser', 'Laser pointer', 'Laser pointer (K)')}
+    </div>
+    <div className="canvas-empty" id="canvas-empty" hidden={!view.empty}>
+      <strong>Start your diagram</strong><button className="button button-primary" data-action="open-components"><Icon name="plus" />Add a component</button>
+    </div>
+    {(view.roomLoading || view.roomError) && <div className="canvas-empty shared-board-message">
+      <strong>{view.roomError ? 'Unable to open this shared board' : 'Connecting to shared board…'}</strong>
+      {view.roomError && <><span role="alert">{view.roomError}</span><a className="button button-secondary" href="/">Back to workspace</a></>}
+    </div>}
+    <div className="tool-hint" id="tool-hint" hidden={!view.tools.hint}>{view.tools.hint}</div>
+    <div className="canvas-footer" aria-label="Canvas controls">
+      <div className="view-controls board-dock" role="group" aria-label="View controls">
+        <ToolButton action="zoom-out" icon="minus" label="Zoom out" />
+        <button className="zoom-value" id="zoom-value" data-action="zoom-reset" title="Reset zoom">{view.zoom}</button>
+        <ToolButton action="zoom-in" icon="plus" label="Zoom in" /><i />
+        <ToolButton action="fit" icon="fit" label="Fit diagram" title="Fit diagram (F)" />
+      </div>
+      <div className="history-controls board-dock" role="group" aria-label="History">
+        <ToolButton action="undo" icon="undo" label="Undo" title="Undo (Ctrl+Z)" disabled={!view.tools.undo} />
+        <ToolButton action="redo" icon="redo" label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!view.tools.redo} />
+      </div>
+    </div>
+    <div className="canvas-options board-dock" role="group" aria-label="Canvas display">
+      <ToolButton action="toggle-grid" icon="grid" label="Show isometric grid" title="Toggle isometric grid" pressed={view.tools.grid} />
+      <ToolButton action="toggle-minimap" icon="map" label="Show overview" title="Toggle overview" aria-controls="minimap" pressed={Boolean(view.map)} />
+      <ToolButton action="help" icon="help" label="Keyboard shortcuts" />
+    </div>
+    <button className="minimap board-dock" id="minimap" data-action="fit" title="Fit diagram" aria-label="Minimap. Fit diagram." hidden={!view.map}>
+      <svg viewBox="0 0 148 84" aria-hidden="true" /><span><Icon name="map" /> Overview</span>
+    </button>
+  </main>;
+}
+
+export default function Editor({ account, onSignOut, signingOut }) {
+  const [view, setView] = useState(emptyView);
+  useEffect(() => {
+    let dispose;
+    let stopped = false;
+    queueMicrotask(() => {
+      if (!stopped) dispose = mountEditor((patch) => flushSync(() => setView((state) => ({ ...state, ...patch }))));
+    });
+    return () => { stopped = true; dispose?.(); };
+  }, []);
+
+  return <div className="studio">
+    <FileControls account={account} view={view} onSignOut={onSignOut} signingOut={signingOut} /><Library view={view} /><Board view={view} />
+    <Properties panel={view.panel} open={view.inspectorOpen} />
+    <input type="file" id="diagram-file" accept=".json,application/json" hidden />
+    <input type="file" id="icon-file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden />
+    <dialog className="dialog" id="dialog" aria-labelledby="dialog-title"><div id="dialog-content">
+      {view.dialog && <div className="dialog-body"><header className="dialog-title"><h2 id="dialog-title">{view.dialog.title}</h2>
+        <button className="icon-button" data-action="close-dialog" aria-label="Close dialog"><Icon name="close" /></button></header>{view.dialog.body}</div>}
+    </div></dialog>
+    <div className="toast" id="toast" role="status" hidden={!view.toast}>{view.toast}</div>
+  </div>;
+}

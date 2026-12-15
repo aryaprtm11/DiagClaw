@@ -1,0 +1,479 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const collaborationPath = "/api/collab/rooms"
+
+type roomRecord struct {
+	ID         string            `json:"id"`
+	Owner      string            `json:"owner"`
+	InviteHash string            `json:"inviteHash"`
+	Members    map[string]bool   `json:"members"`
+	Board      json.RawMessage   `json:"board"`
+	Revision   int64             `json:"revision"`
+	UpdatedAt  string            `json:"updatedAt"`
+	Clients    map[string]client `json:"clients"`
+}
+
+type client struct {
+	User string `json:"user"`
+	Seq  int64  `json:"seq"`
+}
+
+type roomSummary struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	UpdatedAt string `json:"updatedAt"`
+	Owner     bool   `json:"owner"`
+}
+
+type editBatch struct {
+	ClientID string        `json:"clientId"`
+	Sequence int64         `json:"sequence"`
+	Changes  []boardChange `json:"changes"`
+}
+
+type cursor struct {
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Visible bool    `json:"visible"`
+}
+
+type memberCursor struct {
+	ClientID string `json:"clientId"`
+	UserID   string `json:"userId"`
+	Name     string `json:"name"`
+	cursor
+}
+
+type laserSample struct {
+	ID string  `json:"id"`
+	X  float64 `json:"x"`
+	Y  float64 `json:"y"`
+}
+
+type subscriber struct {
+	memberCursor
+	last   time.Time
+	events chan roomEvent
+}
+
+type roomEvent struct {
+	kind string
+	json []byte
+}
+
+type liveRoom struct {
+	mu      sync.Mutex
+	record  roomRecord
+	streams map[string]*subscriber
+}
+
+type collaboration struct {
+	directory string
+	mu        sync.Mutex
+	rooms     map[string]*liveRoom
+}
+
+func newCollaboration(directory string) *collaboration {
+	return &collaboration{directory: directory, rooms: make(map[string]*liveRoom)}
+}
+
+func (c *collaboration) path(id string) string { return filepath.Join(c.directory, id+".json") }
+
+func (c *collaboration) room(id string) (*liveRoom, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if room := c.rooms[id]; room != nil {
+		return room, nil
+	}
+	var record roomRecord
+	data, err := os.ReadFile(c.path(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, problem(http.StatusNotFound, "Shared board not found.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
+		return nil, err
+	}
+	room := &liveRoom{record: record, streams: make(map[string]*subscriber)}
+	c.rooms[id] = room
+	return room, nil
+}
+
+func readRoomInput(w http.ResponseWriter, r *http.Request, input any, maxBytes int64) error {
+	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if media != "application/json" {
+		return problem(http.StatusUnsupportedMediaType, "A JSON request body is required.")
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
+	var limit *http.MaxBytesError
+	if errors.As(err, &limit) {
+		return problem(http.StatusRequestEntityTooLarge, "The shared board request is too large.")
+	}
+	if err != nil || json.Unmarshal(body, input) != nil {
+		return problem(http.StatusBadRequest, "Invalid collaboration request.")
+	}
+	return nil
+}
+
+func (r roomRecord) summary(user string) roomSummary {
+	var info metadata
+	_ = json.Unmarshal(r.Board, &info)
+	return roomSummary{ID: r.ID, Name: info.Name, UpdatedAt: r.UpdatedAt, Owner: r.Owner == user}
+}
+
+func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *authentication) error {
+	session, ok := auth.current(r)
+	if !ok {
+		return problem(http.StatusUnauthorized, "Sign in to collaborate.")
+	}
+	user := session.User
+	if r.URL.Path == collaborationPath {
+		switch r.Method {
+		case http.MethodGet:
+			return c.list(w, user.ID)
+		case http.MethodPost:
+			return c.create(w, r, user.ID)
+		default:
+			return problem(http.StatusMethodNotAllowed, "Method not allowed.")
+		}
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, collaborationPath+"/"), "/")
+	if len(parts) < 1 || len(parts) > 2 || !diagramID.MatchString(parts[0]) {
+		return problem(http.StatusNotFound, "Shared board not found.")
+	}
+	room, err := c.room(parts[0])
+	if err != nil {
+		return err
+	}
+	if len(parts) == 2 && parts[1] == "join" && r.Method == http.MethodPost {
+		return c.join(w, r, room, user.ID)
+	}
+	room.mu.Lock()
+	member := room.record.Members[user.ID]
+	room.mu.Unlock()
+	if !member {
+		return problem(http.StatusForbidden, "Ask the owner for an invitation to this board.")
+	}
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		room.mu.Lock()
+		info := room.record.summary(user.ID)
+		room.mu.Unlock()
+		writeJSON(w, http.StatusOK, info)
+		return nil
+	}
+	if len(parts) == 2 {
+		switch {
+		case parts[1] == "invite" && r.Method == http.MethodPost:
+			return c.invite(w, room, user.ID)
+		case parts[1] == "events" && r.Method == http.MethodGet:
+			return streamRoom(w, r, room, user, auth)
+		case parts[1] == "changes" && r.Method == http.MethodPost:
+			return c.edit(w, r, room, user.ID)
+		case parts[1] == "cursor" && r.Method == http.MethodPost:
+			return updateCursor(w, r, room, user.ID)
+		}
+	}
+	return problem(http.StatusNotFound, "Collaboration route not found.")
+}
+
+func (c *collaboration) create(w http.ResponseWriter, r *http.Request, user string) error {
+	var input struct {
+		Diagram json.RawMessage `json:"diagram"`
+	}
+	if err := readRoomInput(w, r, &input, maxBodyBytes); err != nil {
+		return err
+	}
+	var info metadata
+	if json.Unmarshal(input.Diagram, &info) != nil || !diagramID.MatchString(info.ID) || !validDocument(info.ID, input.Diagram) {
+		return problem(http.StatusUnprocessableEntity, "A valid DiagClaw document is required.")
+	}
+	invite := rand.Text() + rand.Text()
+	record := roomRecord{
+		ID: rand.Text(), Owner: user, InviteHash: digestToken(invite), Board: input.Diagram,
+		Members: map[string]bool{user: true}, Clients: make(map[string]client),
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if err := writeJSONFile(c.path(record.ID), record); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"id": record.ID, "invite": invite})
+	return nil
+}
+
+func (c *collaboration) list(w http.ResponseWriter, user string) error {
+	entries, err := os.ReadDir(c.directory)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	rooms := make([]roomSummary, 0)
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok || !entry.Type().IsRegular() || !diagramID.MatchString(id) {
+			continue
+		}
+		room, err := c.room(id)
+		if err != nil {
+			continue
+		}
+		room.mu.Lock()
+		if room.record.Members[user] {
+			rooms = append(rooms, room.record.summary(user))
+		}
+		room.mu.Unlock()
+	}
+	sort.Slice(rooms, func(i, j int) bool { return rooms[i].UpdatedAt > rooms[j].UpdatedAt })
+	writeJSON(w, http.StatusOK, map[string]any{"rooms": rooms})
+	return nil
+}
+
+func (c *collaboration) join(w http.ResponseWriter, r *http.Request, room *liveRoom, user string) error {
+	var input struct {
+		Invite string `json:"invite"`
+	}
+	if err := readRoomInput(w, r, &input, 2048); err != nil {
+		return err
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if !room.record.Members[user] {
+		if subtle.ConstantTimeCompare([]byte(digestToken(input.Invite)), []byte(room.record.InviteHash)) != 1 {
+			return problem(http.StatusForbidden, "This invitation is invalid or was replaced.")
+		}
+		next := room.record
+		next.Members = maps.Clone(next.Members)
+		next.Members[user] = true
+		if err := writeJSONFile(c.path(next.ID), next); err != nil {
+			return err
+		}
+		room.record = next
+	}
+	writeJSON(w, http.StatusOK, room.record.summary(user))
+	return nil
+}
+
+func (c *collaboration) invite(w http.ResponseWriter, room *liveRoom, user string) error {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.record.Owner != user {
+		return problem(http.StatusForbidden, "Only the board owner can create invitations.")
+	}
+	invite := rand.Text() + rand.Text()
+	next := room.record
+	next.InviteHash = digestToken(invite)
+	if err := writeJSONFile(c.path(next.ID), next); err != nil {
+		return err
+	}
+	room.record = next
+	writeJSON(w, http.StatusOK, map[string]string{"id": next.ID, "invite": invite})
+	return nil
+}
+
+func (c *collaboration) edit(w http.ResponseWriter, r *http.Request, room *liveRoom, user string) error {
+	var input editBatch
+	if err := readRoomInput(w, r, &input, maxBodyBytes); err != nil {
+		return err
+	}
+	if !diagramID.MatchString(input.ClientID) || input.Sequence < 1 || input.Sequence > maxRevision || len(input.Changes) == 0 || len(input.Changes) > 2000 {
+		return problem(http.StatusUnprocessableEntity, "Invalid edit batch.")
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	current := room.record
+	previous := current.Clients[input.ClientID]
+	subscriber := room.streams[input.ClientID]
+	if previous.User != "" && previous.User != user || subscriber != nil && subscriber.UserID != user {
+		return problem(http.StatusForbidden, "This editor belongs to another user.")
+	}
+	if input.Sequence <= previous.Seq {
+		writeJSON(w, http.StatusOK, map[string]int64{"sequence": previous.Seq, "revision": current.Revision})
+		return nil
+	}
+	if input.Sequence != previous.Seq+1 || current.Revision >= maxRevision {
+		return problem(http.StatusConflict, "Reconnect to get the latest board state.")
+	}
+	updated, err := applyBoardChanges(current.Board, input.Changes)
+	if err != nil || len(updated) > maxBodyBytes || !validDocument(rawBoardID(current.Board), updated) {
+		return problem(http.StatusUnprocessableEntity, "This edit could not be applied to the shared board.")
+	}
+	current.Board = updated
+	current.Revision++
+	current.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	current.Clients = maps.Clone(current.Clients)
+	if current.Clients == nil {
+		current.Clients = make(map[string]client)
+	}
+	current.Clients[input.ClientID] = client{User: user, Seq: input.Sequence}
+	if err := writeJSONFile(c.path(current.ID), current); err != nil {
+		return err
+	}
+	room.record = current
+	room.broadcast("edit", struct {
+		editBatch
+		Revision int64 `json:"revision"`
+	}{input, current.Revision}, true)
+	writeJSON(w, http.StatusOK, map[string]int64{"sequence": input.Sequence, "revision": current.Revision})
+	return nil
+}
+
+func rawBoardID(board json.RawMessage) string {
+	var data metadata
+	_ = json.Unmarshal(board, &data)
+	return data.ID
+}
+
+func validPresencePoint(x, y float64) bool {
+	return x >= -1_000_000 && x <= 1_000_000 && y >= -1_000_000 && y <= 1_000_000
+}
+
+func updateCursor(w http.ResponseWriter, r *http.Request, room *liveRoom, user string) error {
+	var input struct {
+		ClientID string        `json:"clientId"`
+		Laser    []laserSample `json:"laser"`
+		cursor
+	}
+	if err := readRoomInput(w, r, &input, 2048); err != nil {
+		return err
+	}
+	if !diagramID.MatchString(input.ClientID) || !validPresencePoint(input.X, input.Y) || len(input.Laser) > 12 {
+		return problem(http.StatusUnprocessableEntity, "Invalid cursor position.")
+	}
+	for _, point := range input.Laser {
+		if !diagramID.MatchString(point.ID) || !validPresencePoint(point.X, point.Y) {
+			return problem(http.StatusUnprocessableEntity, "Invalid laser point.")
+		}
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if stream := room.streams[input.ClientID]; stream != nil && stream.UserID == user {
+		now := time.Now()
+		if (!input.Visible && len(input.Laser) == 0) || now.Sub(stream.last) >= 25*time.Millisecond {
+			stream.cursor, stream.last = input.cursor, now
+			room.broadcast("peer", struct {
+				memberCursor
+				Laser []laserSample `json:"laser,omitempty"`
+			}{stream.memberCursor, input.Laser}, false)
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// The caller holds the room lock so updates and stream registration stay ordered.
+func (room *liveRoom) broadcast(kind string, value any, reliable bool) {
+	event := newRoomEvent(kind, value)
+	var dropped []string
+	for id, stream := range room.streams {
+		select {
+		case stream.events <- event:
+		default:
+			if reliable {
+				delete(room.streams, id)
+				close(stream.events)
+				dropped = append(dropped, id)
+			}
+		}
+	}
+	for _, id := range dropped {
+		room.broadcast("gone", map[string]string{"clientId": id}, false)
+	}
+}
+
+func newRoomEvent(kind string, value any) roomEvent {
+	data, _ := json.Marshal(value)
+	return roomEvent{kind: kind, json: data}
+}
+
+func streamRoom(w http.ResponseWriter, r *http.Request, room *liveRoom, user profile, auth *authentication) error {
+	id := r.URL.Query().Get("client")
+	if !diagramID.MatchString(id) {
+		return problem(http.StatusUnprocessableEntity, "Invalid collaboration client.")
+	}
+	stream := &subscriber{
+		events:       make(chan roomEvent, 64),
+		memberCursor: memberCursor{ClientID: id, UserID: user.ID, Name: user.Name},
+	}
+	room.mu.Lock()
+	prior := room.streams[id]
+	client := room.record.Clients[id]
+	if prior != nil && prior.UserID != user.ID || client.User != "" && client.User != user.ID {
+		room.mu.Unlock()
+		return problem(http.StatusForbidden, "This editor belongs to another user.")
+	}
+	if prior != nil {
+		close(prior.events)
+	}
+	room.streams[id] = stream
+	peers := make([]memberCursor, 0, len(room.streams))
+	for _, member := range room.streams {
+		peers = append(peers, member.memberCursor)
+	}
+	initial := newRoomEvent("snapshot", struct {
+		Board    json.RawMessage `json:"board"`
+		Revision int64           `json:"revision"`
+		Ack      int64           `json:"ack"`
+		Peers    []memberCursor  `json:"peers"`
+	}{room.record.Board, room.record.Revision, client.Seq, peers})
+	room.broadcast("peer", stream.memberCursor, false)
+	room.mu.Unlock()
+
+	defer func() {
+		room.mu.Lock()
+		defer room.mu.Unlock()
+		if room.streams[id] == stream {
+			delete(room.streams, id)
+			close(stream.events)
+			room.broadcast("gone", map[string]string{"clientId": id}, false)
+		}
+	}()
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store, no-transform")
+	w.Header().Set("X-Accel-Buffering", "no")
+	out := http.NewResponseController(w)
+	send := func(content string, args ...any) bool {
+		_ = out.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_, err := fmt.Fprintf(w, content, args...)
+		ok := err == nil && out.Flush() == nil
+		_ = out.SetWriteDeadline(time.Time{})
+		return ok
+	}
+	if !send("retry: 1500\nevent: %s\ndata: %s\n\n", initial.kind, initial.json) {
+		return nil
+	}
+	heartbeat := time.NewTicker(12 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return nil
+		case <-heartbeat.C:
+			if _, ok := auth.current(r); !ok || !send(": heartbeat\n\n") {
+				return nil
+			}
+		case event, ok := <-stream.events:
+			if !ok || !send("event: %s\ndata: %s\n\n", event.kind, event.json) {
+				return nil
+			}
+		}
+	}
+}

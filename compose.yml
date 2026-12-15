@@ -1,0 +1,13 @@
+services:
+  diagram-ic:
+    build: .
+    ports:
+      - "127.0.0.1:4173:3000"
+    environment:
+      DIAGRAM_IC_TOKEN: "${DIAGRAM_IC_TOKEN:-}"
+      DIAGRAM_IC_SECURE_COOKIES: "${DIAGRAM_IC_SECURE_COOKIES:-false}"
+    volumes:
+      - diagram-data:/data
+
+volumes:
+  diagram-data:

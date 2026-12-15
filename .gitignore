@@ -1,0 +1,6 @@
+node_modules/
+frontend/dist/
+.go-build/
+*.exe
+.diagram-data/
+*.log

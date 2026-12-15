@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "DiagClaw",
+  "short_name": "DiagClaw",
+  "description": "An isometric workspace for infrastructure diagrams.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#faf7f3",
+  "background_color": "#faf7f3",
+  "icons": [
+    {"src": "/DiagClaw.ico", "sizes": "32x32", "type": "image/x-icon"},
+    {"src": "/logo.jpg", "sizes": "2048x2048", "type": "image/jpeg", "purpose": "any maskable"}
+  ]
+}
