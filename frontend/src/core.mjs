@@ -1,6 +1,13 @@
+import { normalizeText } from './rich-text.mjs';
+
 export const MAX_BYTES = 6 * 1024 * 1024;
 const DEFAULT_NODE_COLOR = '#b44c4e';
 export const DEFAULT_EDGE_COLOR = '#b85353';
+export const MIN_ARROW_SIZE = 50;
+export const MAX_ARROW_SIZE = 300;
+export const MAX_WAYPOINTS = 48;
+export const arrowSize = (value) => Number.isFinite(value)
+  ? Math.min(MAX_ARROW_SIZE, Math.max(MIN_ARROW_SIZE, Math.round(value))) : 100;
 export const DEFAULT_GROUP_COLOR = '#426196';
 export const BOARD_FONTS = ['Forum', 'Poppins'];
 export const MAX_SUBTITLE = 500;
@@ -33,6 +40,9 @@ export const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => 
 })[char]);
 const trim = (value, max = 120) => typeof value === 'string' ? value.slice(0, max) : '';
 const coordinate = (value) => Number.isFinite(value) ? Math.max(-250, Math.min(250, value)) : 0;
+const isPoint = (value) => Number.isFinite(value?.x) && Number.isFinite(value?.y);
+const cleanPoint = ({ x, y }) => ({ x: coordinate(x), y: coordinate(y) });
+const cleanEnd = (end) => isPoint(end) ? cleanPoint(end) : end;
 const safeImage = (value) => typeof value === 'string' && value.length <= 600_000 &&
   /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(value);
 const bounded = (list, max) => Array.isArray(list) ? list.slice(0, max) : [];
@@ -98,17 +108,18 @@ export function normalize(input) {
   const nodes = bounded(input.nodes, 400).filter(distinct).map((node) => ({
     id: node.id, type: types.has(node.type) ? node.type : 'external',
     x: coordinate(node.x), y: coordinate(node.y), scale: componentScale(node.scale),
-    label: trim(node.label, 60) || 'Component', subtitle: trim(node.subtitle, MAX_SUBTITLE),
-    description: trim(node.description, 1000), color: color(node.color), iconPlane: node.iconPlane === true
+    label: trim(node.label, 60) || 'Component', subtitle: normalizeText(node.subtitle, MAX_SUBTITLE),
+    description: normalizeText(node.description, 1000), color: color(node.color), iconPlane: node.iconPlane === true
   }));
   const nodeIds = new Set(nodes.map((node) => node.id));
+  const validEnd = (end) => nodeIds.has(end) || isPoint(end);
   const edges = bounded(input.edges, 900).filter((edge) => edge && edge.from !== edge.to &&
-    nodeIds.has(edge.from) && nodeIds.has(edge.to) && distinct(edge)).map((edge) => ({
-    id: edge.id, from: edge.from, to: edge.to, label: trim(edge.label, 60),
-    color: color(edge.color, DEFAULT_EDGE_COLOR), arrow: edge.arrow !== false,
+    !(isPoint(edge.from) && isPoint(edge.to) && edge.from.x === edge.to.x && edge.from.y === edge.to.y) &&
+    validEnd(edge.from) && validEnd(edge.to) && distinct(edge)).map((edge) => ({
+    id: edge.id, from: cleanEnd(edge.from), to: cleanEnd(edge.to), label: trim(edge.label, 60),
+    color: color(edge.color, DEFAULT_EDGE_COLOR), arrow: edge.arrow !== false, arrowSize: arrowSize(edge.arrowSize),
     style: ['SOLID', 'DOTTED', 'DASHED'].includes(edge.style) ? edge.style : 'SOLID',
-    waypoints: bounded(edge.waypoints, 48).filter((tile) => Number.isFinite(tile?.x) && Number.isFinite(tile?.y))
-      .map((tile) => ({ x: coordinate(tile.x), y: coordinate(tile.y) }))
+    waypoints: bounded(edge.waypoints, MAX_WAYPOINTS).filter(isPoint).map(cleanPoint)
   }));
   const groups = bounded(input.groups, 80).filter(distinct).map((group) => ({
     id: group.id, x: coordinate(group.x), y: coordinate(group.y),
@@ -123,7 +134,7 @@ export function normalize(input) {
   return {
     format: 'diagram-ic', version: 1, id: input.id,
     name: trim(input.name, 80).trim() || 'Untitled diagram',
-    description: trim(input.description, 1000), grid: input.grid !== false,
+    description: normalizeText(input.description, 1000), grid: input.grid !== false,
     font: BOARD_FONTS.includes(input.font) ? input.font : BOARD_FONTS[0],
     arrows: input.arrows !== false, icons, nodes, edges, groups, notes,
     createdAt: trim(input.createdAt, 30) || now, updatedAt: trim(input.updatedAt, 30) || now

@@ -233,8 +233,8 @@ func (p *postgresStore) writeRoom(ctx context.Context, value roomRecord, generat
 
 func (p *postgresStore) listRooms(ctx context.Context, user string) ([]roomSummary, error) {
 	rows, err := p.QueryContext(ctx, `
-		SELECT id, COALESCE(board->>'name', ''), updated_at, owner_id = $1
-		FROM diagclaw_rooms WHERE members @> jsonb_build_object($1::text, true)
+		SELECT id, COALESCE(board->>'name', ''), updated_at, owner_id = $1, members @> jsonb_build_object($1::text, true)
+		FROM diagclaw_rooms WHERE members ? $1::text
 		ORDER BY updated_at DESC, id
 	`, user)
 	if err != nil {
@@ -245,7 +245,7 @@ func (p *postgresStore) listRooms(ctx context.Context, user string) ([]roomSumma
 	for rows.Next() {
 		var item roomSummary
 		var updatedAt time.Time
-		if err := rows.Scan(&item.ID, &item.Name, &updatedAt, &item.Owner); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &updatedAt, &item.Owner, &item.CanEdit); err != nil {
 			return nil, err
 		}
 		item.UpdatedAt = updatedAt.UTC().Format(time.RFC3339Nano)

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,21 @@ import (
 	"testing/fstest"
 	"time"
 )
+
+func TestColorPerActiveAccount(t *testing.T) {
+	room := liveRoom{streams: make(map[string]*subscriber)}
+	for i := range 32 {
+		user := fmt.Sprint(i)
+		if room.colorIndex(user) != i {
+			t.Fatal("duplicate active color")
+		}
+		room.streams[user] = &subscriber{memberCursor: memberCursor{UserID: user, ColorIndex: i}}
+	}
+	delete(room.streams, "3")
+	if room.colorIndex("new") != 3 || room.colorIndex("7") != 7 {
+		t.Fatal("color assignment changed for an active account")
+	}
+}
 
 func TestSharedBoardEditsAndPresence(t *testing.T) {
 	directory := t.TempDir()
@@ -25,6 +41,10 @@ func TestSharedBoardEditsAndPresence(t *testing.T) {
 		t.Fatalf("guest registration: %d %s", registration.Code, registration.Body)
 	}
 	guest := registration.Result().Cookies()[0]
+	var session sessionView
+	if err := json.Unmarshal(registration.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
 	diagram := fixture("Shared diagram")
 	diagram["nodes"] = []map[string]any{{"id": "server", "type": "server", "label": "Server", "x": 0, "y": 0}}
 	created := request(handler, http.MethodPost, collaborationPath, "", map[string]any{"diagram": diagram}, owner)
@@ -81,6 +101,20 @@ func TestSharedBoardEditsAndPresence(t *testing.T) {
 			}},
 		}, cookie)
 	}
+	setRole := func(cookie *http.Cookie, role string, status int) {
+		t.Helper()
+		result := request(handler, http.MethodPost, path+"/access", "", map[string]string{"userId": session.User.ID, "role": role}, cookie)
+		if result.Code != status {
+			t.Fatalf("set access: %d %s", result.Code, result.Body)
+		}
+	}
+	if edit(guest, "guest-tab", 1, map[string]string{"name": "Denied"}, nil).Code != http.StatusForbidden {
+		t.Fatal("a new viewer edited the board")
+	}
+	setRole(guest, "edit", http.StatusForbidden)
+	setRole(owner, "owner", http.StatusUnprocessableEntity)
+	setRole(owner, "edit", http.StatusOK)
+	readBoardEvent(t, guestEvents, "access", `"role":"edit"`)
 	responses := make(chan *httptest.ResponseRecorder, 2)
 	go func() {
 		responses <- edit(owner, "owner-tab", 1, map[string]string{"name": "Owner title"}, nil)
@@ -114,6 +148,11 @@ func TestSharedBoardEditsAndPresence(t *testing.T) {
 		t.Fatalf("resize component: %d %s", resize.Code, resize.Body)
 	}
 	readBoardEvent(t, ownerEvents, "edit", `"scale":1.75`)
+	setRole(owner, "view", http.StatusOK)
+	readBoardEvent(t, guestEvents, "access", `"role":"view"`)
+	if edit(guest, "guest-tab", 3, map[string]string{"name": "Denied"}, nil).Code != http.StatusForbidden {
+		t.Fatal("revoked editor could still edit")
+	}
 	guestStream.Body.Close()
 	readBoardEvent(t, ownerEvents, "gone", `"guest-tab"`)
 
@@ -127,6 +166,10 @@ func TestSharedBoardEditsAndPresence(t *testing.T) {
 		t.Fatal("persisted room lost an edit, contains the raw invite, or contains temporary laser data")
 	}
 	restarted := testHandler(t, directory, false, fstest.MapFS{})
+	if result := request(restarted, http.MethodPost, path+"/join", "", access, guest); result.Code != http.StatusOK ||
+		!bytes.Contains(result.Body.Bytes(), []byte(`"canEdit":false`)) {
+		t.Fatal("rejoining changed view access")
+	}
 	if response := request(restarted, http.MethodGet, collaborationPath, "", nil, guest); response.Code != http.StatusOK ||
 		!bytes.Contains(response.Body.Bytes(), []byte("Owner title")) {
 		t.Fatalf("shared board not listed after restart: %d %s", response.Code, response.Body)

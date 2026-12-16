@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { BOARD_FONTS, componentAsset, componentScale, MAX_COMPONENT_SCALE, MIN_COMPONENT_SCALE, MAX_SUBTITLE } from './core.mjs';
+import { arrowSize, BOARD_FONTS, componentAsset, componentScale, MAX_ARROW_SIZE, MIN_ARROW_SIZE, MAX_COMPONENT_SCALE, MIN_COMPONENT_SCALE, MAX_SUBTITLE } from './core.mjs';
 import { Icon } from './Icon.jsx';
 import { mountEditor } from './editor-controller.jsx';
+import { changeAccess } from './collaboration.mjs';
+import { RichField } from './RichField.jsx';
 
 const emptyView = {
   title: 'Untitled diagram', filters: [], components: [], groups: [], zoom: '100%',
@@ -10,8 +12,8 @@ const emptyView = {
   workspace: 'Local workspace', tools: { name: 'select', grid: true }
 };
 
-const cursorColors = ['#aa3034', '#047993', '#9b4316', '#25754c', '#b13b61', '#3e5cb0'];
-const peerColor = (id) => cursorColors[Array.from(id).reduce((sum, char) => sum + char.charCodeAt(0), 0) % cursorColors.length];
+const cursorColors = ['#ab3035', '#1467be', '#108151', '#883fb0', '#b9550a', '#087e8e', '#c32b78', '#627311'];
+const peerColor = (index) => cursorColors[index] ?? `hsl(${(index * 137.508) % 360} 72% 36%)`;
 
 function initials(name) {
   const words = name.trim().split(/\s+/);
@@ -19,18 +21,47 @@ function initials(name) {
   return (Array.from(words[0])[0] + Array.from(words.at(-1))[0]).toUpperCase();
 }
 
-function BoardPresence({ account, peers = [] }) {
-  const uniquePeers = new Map(peers.map(({ userId, name }) => [userId, name]));
-  uniquePeers.delete(account.id);
-  const participants = [[account.id, account.name], ...uniquePeers];
+function people({ self, peers = [] }) {
+  if (!self) return [];
+  return [self, ...new Map(peers.map((peer) => [peer.userId, peer])).values()];
+}
+
+function Participants({ view }) {
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const participants = people(view);
+  async function update(userId, role) {
+    setBusy(userId);
+    setError('');
+    try { await changeAccess(view.roomID, userId, role); }
+    catch (err) { setError(err.message); }
+    finally { setBusy(''); }
+  }
+  return <section className="participants">
+    <h3>{view.self ? `On this board (${participants.length})` : 'Reconnecting…'}</h3>
+    <ul>{participants.map(({ userId, name, colorIndex, role }) => <li key={userId}>
+      <span className="collaboration-person" aria-hidden="true" style={{ backgroundColor: peerColor(colorIndex) }}>{initials(name)}</span>
+      <span className="participant-name">{name}{userId === view.self.userId && ' (you)'}</span>
+      {view.self.role === 'owner' && role !== 'owner'
+        ? <select aria-label={`Access for ${name}`} value={role} disabled={Boolean(busy)} onChange={(event) => update(userId, event.target.value)}>
+          <option value="view">View</option><option value="edit">Edit</option>
+        </select>
+        : <span className="participant-role">{{ owner: 'Owner', edit: 'Edit', view: 'View' }[role]}</span>}
+    </li>)}</ul>
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
+function BoardPresence({ view }) {
+  const participants = people(view);
   const extra = participants.slice(3);
-  const extraNames = extra.map(([, name]) => name).join(', ');
+  const extraNames = extra.map(({ name }) => name).join(', ');
 
   return <div className="collaboration-people" role="group" aria-label="People on this board">
-    {participants.slice(0, 3).map(([id, name]) => {
-      const label = id === account.id ? `${name} (you)` : name;
+    {participants.slice(0, 3).map(({ userId: id, name, colorIndex }) => {
+      const label = id === view.self.userId ? `${name} (you)` : name;
       return <span key={id} className="collaboration-person" role="img" aria-label={label} title={label}
-        style={{ backgroundColor: peerColor(id) }}>{initials(name)}</span>;
+        style={{ backgroundColor: peerColor(colorIndex) }}>{initials(name)}</span>;
     })}
     {extra.length > 0 && <span className="collaboration-person collaboration-overflow" role="img"
       aria-label={extraNames} title={extraNames}>+{extra.length}</span>}
@@ -41,7 +72,7 @@ function PeerCursors({ peers = [], scale = 1 }) {
   return <g id="collaborator-cursors" pointerEvents="none" aria-hidden="true">
     {peers.filter(({ visible }) => visible).map((peer) => {
       const text = peer.name.length > 22 ? peer.name.slice(0, 21) + '…' : peer.name;
-      const color = peerColor(peer.userId);
+      const color = peerColor(peer.colorIndex);
       return <g key={peer.clientId} data-peer-cursor={peer.name} transform={`translate(${peer.x} ${peer.y}) scale(${scale})`}>
         <path d="M1 1L4 19L8 13L15 12Z" fill={color} stroke="white" strokeWidth="1.4" strokeLinejoin="round" />
         <rect x="12" y="16" width={Math.max(32, text.length * 8 + 14)} height="21" rx="5" fill={color} />
@@ -57,8 +88,8 @@ function ToolButton({ icon, label, title = label, tool, action, pressed, disable
     <Icon name={icon} />{children}</button>;
 }
 
-function FileControls({ account, view, onSignOut, signingOut }) {
-  const collaborationLabel = view.shared ? 'Invite' : 'Collaborate';
+function FileControls({ view, onSignOut, signingOut }) {
+  const collaborationLabel = view.shared ? (view.self?.role === 'owner' ? 'Invite' : 'Shared board') : 'Collaborate';
   return <>
     <header className="topbar" aria-label="Diagram">
       <div className="document-control board-dock">
@@ -69,10 +100,10 @@ function FileControls({ account, view, onSignOut, signingOut }) {
       <div className="header-actions">
         {view.shared ? <>
           <span className="visually-hidden" id="save-status" role="status" title={view.saving}>{view.saving}</span>
-          {!view.roomLoading && !view.roomError && <BoardPresence account={account} peers={view.peers} />}
+          {!view.roomLoading && !view.roomError && <BoardPresence view={view} />}
         </> : <span className={'save-status board-dock' + (view.pending ? ' pending' : '') + (view.failed ? ' error' : '')}
           id="save-status" role="status" title={view.saving}><span className="offline-dot" /><span className="save-text">{view.saving}</span></span>}
-        <button className="button board-collaborate" data-action="collaborate" aria-label={collaborationLabel} data-tooltip={view.shared ? 'Invite people to this board' : 'Collaborate on this board'}
+        <button className="button board-collaborate" data-action="collaborate" aria-label={collaborationLabel} data-tooltip={view.shared ? 'People and access' : 'Collaborate on this board'}
           disabled={view.roomLoading || Boolean(view.roomError)}><Icon name="users" /><span className="action-text">{collaborationLabel}</span></button>
         <button className="button button-primary board-export" data-action="export" data-tooltip="Export diagram" aria-label="Export diagram">
           <Icon name="download" /><span className="action-text">Export</span></button>
@@ -96,7 +127,7 @@ function Library({ view }) {
       aria-label="Close library" data-tooltip="Close library"><Icon name="close" /></button></header>
     <div className="library-tabs" role="tablist" aria-label="Diagram navigation">
       {[['layers', 'layers', 'Layers'], ['components', 'container', 'Components']].map(([tab, icon, label]) => <button key={tab}
-        id={tab + '-tab'} data-library-tab={tab} role="tab" aria-selected={view.tab === tab}
+        id={tab + '-tab'} disabled={view.readOnly && tab === 'components'} data-library-tab={tab} role="tab" aria-selected={view.tab === tab}
         aria-controls={tab + '-panel'} tabIndex={view.tab === tab ? 0 : -1}><Icon name={icon} />{label}</button>)}
     </div>
     <div className="library-content" id="components-panel" role="tabpanel" aria-labelledby="components-tab" hidden={view.tab !== 'components'}>
@@ -158,14 +189,16 @@ function Properties({ panel, open }) {
     <header className="inspector-header"><Icon name="sliders" /><h2>Properties</h2>
       <button className="icon-button" data-action="close-inspector" data-tooltip="Close properties" aria-label="Close properties"><Icon name="close" /></button>
     </header>
-    {diagram && <PropertiesFields key={revision} {...{ kind, item, diagram, title, symbol, shared }} />}
+    {diagram && <fieldset className="property-fields" disabled={panel.readOnly}>
+      <PropertiesFields key={revision} {...{ kind, item, diagram, title, symbol, shared }} readOnly={panel.readOnly} />
+    </fieldset>}
   </aside>;
 }
 
-function PropertiesFields({ kind, item, diagram, title, symbol, shared }) {
+function PropertiesFields({ kind, item, diagram, title, symbol, shared, readOnly }) {
   if (!item) return <>
     <section className="panel-section"><h3>Diagram</h3><Field label="Name" name="name" value={diagram.name} />
-      <Field label="Description" name="description" value={diagram.description} max={1000} area /></section>
+      <RichField label="Description" name="description" value={diagram.description} readOnly={readOnly} /></section>
     <section className="panel-section"><h3>Canvas</h3>
       <label className="field">Board font<select data-field="font" defaultValue={diagram.font}>
         {BOARD_FONTS.map((font) => <option key={font} value={font} style={{ fontFamily: font }}>{font}</option>)}
@@ -186,8 +219,8 @@ function PropertiesFields({ kind, item, diagram, title, symbol, shared }) {
       <div className="panel-intro"><span className="panel-intro-mark"><Icon name={symbol} /></span><strong>{title}</strong></div>
       <Field label={kind === 'notes' ? 'Text' : 'Label'} name="label" value={item.label} area={kind === 'notes'} max={kind === 'notes' ? 110 : 60} />
       {kind === 'nodes' && <>
-        <Field label="Subtitle" name="subtitle" value={item.subtitle} max={MAX_SUBTITLE} area />
-        <Field label="Description" name="description" value={item.description} max={1000} area />
+        <RichField label="Subtitle" name="subtitle" value={item.subtitle} max={MAX_SUBTITLE} readOnly={readOnly} />
+        <RichField label="Description" name="description" value={item.description} readOnly={readOnly} />
         {diagram.icons.some(({ id }) => id === item.type) && <Toggle label="Lay icon on the grid" name="iconPlane" value={item.iconPlane} icon="grid" />}
       </>}
       <Field label="Color" name="color" value={item.color} type="color" />
@@ -195,6 +228,17 @@ function PropertiesFields({ kind, item, diagram, title, symbol, shared }) {
         <label className="field">Line style<select data-field="style" defaultValue={item.style || 'SOLID'}>
           <option value="SOLID">Solid</option><option value="DOTTED">Dotted</option><option value="DASHED">Dashed</option>
         </select></label><Toggle label="Show arrow" name="arrow" value={item.arrow} icon="arrow" />
+        <label className="arrow-size">
+          <span>Arrow size</span><output>{arrowSize(item.arrowSize)}%</output>
+          <input type="range" aria-label="Arrow size" data-field="arrowSize" min={MIN_ARROW_SIZE} max={MAX_ARROW_SIZE}
+            step="5" defaultValue={arrowSize(item.arrowSize)} disabled={!item.arrow || !diagram.arrows} />
+        </label>
+        {!diagram.arrows && <p className="route-help">Enable Connector arrows in Canvas settings to show arrows.</p>}
+        {!readOnly && <div className="route-controls">
+          <p className="route-help">Drag an end to a component or empty space. Drag a smaller circle to bend the line.</p>
+          {item.waypoints?.length > 0 && <button className="button button-secondary" data-action="reset-route">
+            <Icon name="connection" />Reset route</button>}
+        </div>}
       </>}
     </section>
     {kind !== 'edges' && <section className="panel-section"><h3>Position &amp; size</h3><div className="field-row">
@@ -228,14 +272,15 @@ function Board({ view }) {
     </svg>
     <div className="workspace-toolbar board-dock" role="group" aria-label="Diagram tools">
       {tool('select', 'cursor', 'Select', 'Select (V)')}{tool('hand', 'hand', 'Pan', 'Pan (H, Space or right-drag)')}<i />
+      {view.readOnly ? <><ToolButton action="browse-layers" icon="layers" label="Layers" /><span className="view-only">View only</span></> : <>
       <ToolButton action="library" className="component-tool" icon="container" title="Find a component (/)"
         label="Find a component" aria-controls="library" aria-expanded={view.libraryOpen}><span className="component-tool-label">Components</span></ToolButton>
       {tool('connect', 'connection', 'Connect', 'Connect (C)')}{tool('note', 'note', 'Add note', 'Add note (T)')}
-      {tool('group', 'group', 'Add group', 'Add group (G)')}
+      {tool('group', 'group', 'Add group', 'Add group (G)')}</>}
       {tool('laser', 'laser', 'Laser pointer', 'Laser pointer (K)')}
     </div>
     <div className="canvas-empty" id="canvas-empty" hidden={!view.empty}>
-      <strong>Start your diagram</strong><button className="button button-primary" data-action="open-components"><Icon name="plus" />Add a component</button>
+      {view.readOnly ? <strong>This board is empty</strong> : <><strong>Start your diagram</strong><button className="button button-primary" data-action="open-components"><Icon name="plus" />Add a component</button></>}
     </div>
     {(view.roomLoading || view.roomError) && <div className="canvas-empty shared-board-message">
       <strong>{view.roomError ? 'Unable to open this shared board' : 'Connecting to shared board…'}</strong>
@@ -249,13 +294,13 @@ function Board({ view }) {
         <ToolButton action="zoom-in" icon="plus" label="Zoom in" /><i />
         <ToolButton action="fit" icon="fit" label="Fit diagram" title="Fit diagram (F)" />
       </div>
-      <div className="history-controls board-dock" role="group" aria-label="History">
+      <div className="history-controls board-dock" role="group" aria-label="History" hidden={view.readOnly}>
         <ToolButton action="undo" icon="undo" label="Undo" title="Undo (Ctrl+Z)" disabled={!view.tools.undo} />
         <ToolButton action="redo" icon="redo" label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!view.tools.redo} />
       </div>
     </div>
     <div className="canvas-options board-dock" role="group" aria-label="Canvas display">
-      <ToolButton action="toggle-grid" icon="grid" label="Show isometric grid" title="Toggle isometric grid" pressed={view.tools.grid} />
+      <ToolButton action="toggle-grid" icon="grid" label="Show isometric grid" title="Toggle isometric grid" disabled={view.readOnly} pressed={view.tools.grid} />
       <ToolButton action="toggle-minimap" icon="map" label="Show overview" title="Toggle overview" aria-controls="minimap" pressed={Boolean(view.map)} />
       <ToolButton action="help" icon="help" label="Keyboard shortcuts" />
     </div>
@@ -265,7 +310,7 @@ function Board({ view }) {
   </main>;
 }
 
-export default function Editor({ account, onSignOut, signingOut }) {
+export default function Editor({ onSignOut, signingOut }) {
   const [view, setView] = useState(emptyView);
   useEffect(() => {
     let dispose;
@@ -277,14 +322,15 @@ export default function Editor({ account, onSignOut, signingOut }) {
   }, []);
 
   return <div className="studio">
-    <FileControls account={account} view={view} onSignOut={onSignOut} signingOut={signingOut} /><Library view={view} /><Board view={view} />
+    <FileControls view={view} onSignOut={onSignOut} signingOut={signingOut} /><Library view={view} /><Board view={view} />
     <Properties panel={view.panel} open={view.inspectorOpen} />
     <div className="board-tooltip" id="board-tooltip" role="tooltip" hidden />
     <input type="file" id="diagram-file" accept=".json,application/json" hidden />
     <input type="file" id="icon-file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden />
     <dialog className="dialog" id="dialog" aria-labelledby="dialog-title"><div id="dialog-content">
       {view.dialog && <div className="dialog-body"><header className="dialog-title"><h2 id="dialog-title">{view.dialog.title}</h2>
-        <button className="icon-button" data-action="close-dialog" aria-label="Close dialog"><Icon name="close" /></button></header>{view.dialog.body}</div>}
+        <button className="icon-button" data-action="close-dialog" aria-label="Close dialog"><Icon name="close" /></button></header>
+        {view.dialog.participants && <Participants view={view} />}{view.dialog.body}</div>}
     </div></dialog>
     <div className="toast" id="toast" role="status" hidden={!view.toast}>{view.toast}</div>
   </div>;

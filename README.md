@@ -30,6 +30,8 @@ Untuk menjalankan aplikasi dengan PostgreSQL, ikuti [konfigurasi PostgreSQL](#po
 Draft dan favorit disimpan per akun di browser. Jika ada draft dari versi sebelum login, draft itu disalin ke akun pertama yang membuka workspace pada alamat dan profil browser yang sama. Salinan lama tetap tersedia di penyimpanan browser. Akun yang sudah pernah masuk di browser itu dapat membuka workspace offline selama sesi belum kedaluwarsa.
 
 - Buka **Components** dari toolbar atau tekan **/**. Klik atau tarik komponen ke kanvas. Pilih alat **Connect** dan klik komponen sumber lalu tujuan.
+- Pilih garis dengan **Select**. Seret lingkaran besar di salah satu ujung untuk menghubungkannya ke komponen lain atau meletakkannya di area kosong. Seret lingkaran kecil untuk menambah atau menggeser belokan. Tekan **Esc** saat menyeret untuk membatalkan, atau pilih **Reset route** untuk menghapus belokan manual.
+- Di **Properties → Arrow size**, geser slider untuk mengatur ukuran panah per garis dari 50% sampai 300%. Aktifkan **Show arrow** dan **Canvas → Connector arrows** agar panah terlihat.
 - Tahan tombol kanan mouse sambil menyeret untuk menggeser kanvas dengan alat apa pun. Gulir atau **Space + seret** juga bisa digunakan. Tahan **Ctrl/Cmd** sambil menggulir untuk zoom.
 - Klik area kosong lalu buka **Properties → Canvas → Board font** untuk memilih Forum atau Poppins. Font disimpan per diagram dan ikut dalam ekspor SVG dan PNG.
 - Pilih komponen lalu tekan **Enter** di kolom **Subtitle** untuk menambahkan baris. Arahkan mouse ke alat untuk melihat nama dan pintasannya.
@@ -37,11 +39,15 @@ Draft dan favorit disimpan per akun di browser. Jika ada draft dari versi sebelu
 - **Import** membuat dokumen lokal baru dari JSON DiagClaw atau FossFLOW. File FossFLOW dengan beberapa view menghasilkan satu dokumen per view. Jenis ikon bawaan dipetakan ke komponen DiagClaw berdasarkan nama, dan model FossFLOW dengan rincian visual khusus bisa terlihat berbeda setelah diimpor.
 - **Export** menyediakan JSON yang bisa diedit kembali, SVG, dan PNG. Perubahan lokal disimpan otomatis saat setiap tindakan selesai.
 
+Klik komponen di kanvas atau di **Layers** untuk menampilkannya paling depan selama dipilih. Urutan ini hanya berlaku di layar sendiri. Di **Properties**, pilih teks dalam **Subtitle** atau **Description** lalu gunakan tombol tebal, miring, garis bawah, H1 atau H2. Klik judul yang aktif sekali lagi untuk kembali ke paragraf biasa. Format subtitle ikut tersimpan dalam ekspor SVG dan PNG.
+
 ## Kolaborasi board
 
 1. Buka diagram dan pilih **Collaborate → Create shared board** untuk membuat board bersama dari diagram tersebut.
-2. Pilih **Invite → Copy link**. Pengguna yang membuka tautan dan masuk ke akun DiagClaw dapat langsung mengedit.
-3. Buka kembali board dari **Shared boards** di beranda. Saat board dibuka bersama, perubahan dan kursor berlabel nama terlihat langsung.
+2. Pilih **Invite → Copy link**. Pengguna baru yang masuk lewat tautan mendapat akses **View**. Anggota lama yang sudah bisa mengedit tetap mendapat akses **Edit**.
+3. Buka **Invite** (pemilik) atau **Shared board** (peserta) untuk melihat akun yang sedang aktif. Pemilik dapat memilih **View** atau **Edit** di samping nama peserta. Perubahan berlaku langsung di semua tab akun tersebut dan tersimpan saat peserta keluar.
+4. **View** memungkinkan peserta melihat properti, memilih layer, menggeser kanvas, menggunakan laser, dan mengekspor salinan. **Edit** juga mengizinkan perubahan pada board. Setiap akun aktif mendapat satu warna untuk kursor dan avatar.
+5. Buka kembali board dari **Shared boards** di beranda.
 
 Semua peserta perlu memakai alamat server DiagClaw yang sama dan dapat dijangkau dari perangkat masing-masing. Fitur ini memakai login DiagClaw. Kursor dan daftar peserta aktif dikirim langsung oleh satu proses backend. Jalankan satu instans backend agar semua peserta menerima perubahan dan kursor secara langsung.
 

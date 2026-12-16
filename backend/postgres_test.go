@@ -73,12 +73,18 @@ func TestPostgresMigrationAndPersistence(t *testing.T) {
 	registration := request(handler, http.MethodPost, "/api/auth/register", "", guestCredentials)
 	expect(registration, http.StatusCreated, "guest@example.com")
 	guest := registration.Result().Cookies()[0]
+	var session sessionView
+	if err := json.Unmarshal(registration.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
 	expect(request(handler, http.MethodGet, room, "", nil, guest), http.StatusForbidden, "")
 	staleRoom, generation, err := database.readRoom(t.Context(), legacyInvite["id"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	expect(request(handler, http.MethodPost, room+"/join", "", legacyInvite, guest), http.StatusOK, "Legacy shared board")
+	expect(request(handler, http.MethodGet, collaborationPath, "", nil, guest), http.StatusOK, `"canEdit":false`)
+	expect(request(handler, http.MethodPost, room+"/access", "", map[string]string{"userId": session.User.ID, "role": "edit"}, owner), http.StatusOK, `"role":"edit"`)
 	// A concurrent update must detect membership changes even before the board revision advances.
 	if saved, err := database.writeRoom(t.Context(), staleRoom, generation); err != nil || saved {
 		t.Fatalf("stale room write returned saved=%t, err=%v", saved, err)

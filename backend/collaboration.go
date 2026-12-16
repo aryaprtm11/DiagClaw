@@ -22,14 +22,15 @@ import (
 const collaborationPath = "/api/collab/rooms"
 
 type roomRecord struct {
-	ID         string            `json:"id"`
-	Owner      string            `json:"owner"`
-	InviteHash string            `json:"inviteHash"`
-	Members    map[string]bool   `json:"members"`
-	Board      json.RawMessage   `json:"board"`
-	Revision   int64             `json:"revision"`
-	UpdatedAt  string            `json:"updatedAt"`
-	Clients    map[string]client `json:"clients"`
+	ID         string `json:"id"`
+	Owner      string `json:"owner"`
+	InviteHash string `json:"inviteHash"`
+	// A present key grants membership. Existing true entries retain edit access.
+	Members   map[string]bool   `json:"members"`
+	Board     json.RawMessage   `json:"board"`
+	Revision  int64             `json:"revision"`
+	UpdatedAt string            `json:"updatedAt"`
+	Clients   map[string]client `json:"clients"`
 }
 
 type client struct {
@@ -42,6 +43,7 @@ type roomSummary struct {
 	Name      string `json:"name"`
 	UpdatedAt string `json:"updatedAt"`
 	Owner     bool   `json:"owner"`
+	CanEdit   bool   `json:"canEdit"`
 }
 
 type editBatch struct {
@@ -57,9 +59,11 @@ type cursor struct {
 }
 
 type memberCursor struct {
-	ClientID string `json:"clientId"`
-	UserID   string `json:"userId"`
-	Name     string `json:"name"`
+	ClientID   string `json:"clientId"`
+	UserID     string `json:"userId"`
+	Name       string `json:"name"`
+	ColorIndex int    `json:"colorIndex"`
+	Role       string `json:"role"`
 	cursor
 }
 
@@ -155,7 +159,7 @@ func (c *collaboration) refreshRoom(ctx context.Context, room *liveRoom) error {
 	if err != nil {
 		return err
 	}
-	if value.Revision != room.record.Revision {
+	if value.Revision != room.record.Revision || !maps.Equal(value.Members, room.record.Members) {
 		// Reconnected streams receive the latest board and their acknowledged edit sequence.
 		for id, stream := range room.streams {
 			delete(room.streams, id)
@@ -203,7 +207,17 @@ func readRoomInput(w http.ResponseWriter, r *http.Request, input any, maxBytes i
 func (r roomRecord) summary(user string) roomSummary {
 	var info metadata
 	_ = json.Unmarshal(r.Board, &info)
-	return roomSummary{ID: r.ID, Name: info.Name, UpdatedAt: r.UpdatedAt, Owner: r.Owner == user}
+	return roomSummary{ID: r.ID, Name: info.Name, UpdatedAt: r.UpdatedAt, Owner: r.Owner == user, CanEdit: r.Members[user]}
+}
+
+func (r roomRecord) role(user string) string {
+	if user == r.Owner {
+		return "owner"
+	}
+	if r.Members[user] {
+		return "edit"
+	}
+	return "view"
 }
 
 func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *authentication) error {
@@ -242,7 +256,7 @@ func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *auth
 		return c.join(w, r, room, user.ID)
 	}
 	room.mu.Lock()
-	member := room.record.Members[user.ID]
+	_, member := room.record.Members[user.ID]
 	room.mu.Unlock()
 	if !member {
 		return problem(http.StatusForbidden, "Ask the owner for an invitation to this board.")
@@ -258,6 +272,8 @@ func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *auth
 		switch {
 		case parts[1] == "invite" && r.Method == http.MethodPost:
 			return c.invite(w, r.Context(), room, user.ID)
+		case parts[1] == "access" && r.Method == http.MethodPost:
+			return c.setAccess(w, r, room, user.ID)
 		case parts[1] == "events" && r.Method == http.MethodGet:
 			return streamRoom(w, r, room, user, auth)
 		case parts[1] == "changes" && r.Method == http.MethodPost:
@@ -319,7 +335,7 @@ func (c *collaboration) list(w http.ResponseWriter, ctx context.Context, user st
 			continue
 		}
 		room.mu.Lock()
-		if room.record.Members[user] {
+		if _, member := room.record.Members[user]; member {
 			rooms = append(rooms, room.record.summary(user))
 		}
 		room.mu.Unlock()
@@ -338,13 +354,13 @@ func (c *collaboration) join(w http.ResponseWriter, r *http.Request, room *liveR
 	}
 	room.mu.Lock()
 	defer room.mu.Unlock()
-	if !room.record.Members[user] {
+	if _, member := room.record.Members[user]; !member {
 		if subtle.ConstantTimeCompare([]byte(digestToken(input.Invite)), []byte(room.record.InviteHash)) != 1 {
 			return problem(http.StatusForbidden, "This invitation is invalid or was replaced.")
 		}
 		next := room.record
 		next.Members = maps.Clone(next.Members)
-		next.Members[user] = true
+		next.Members[user] = false
 		if err := c.saveRoom(r.Context(), room, next); err != nil {
 			return err
 		}
@@ -369,6 +385,40 @@ func (c *collaboration) invite(w http.ResponseWriter, ctx context.Context, room 
 	return nil
 }
 
+func (c *collaboration) setAccess(w http.ResponseWriter, r *http.Request, room *liveRoom, user string) error {
+	var input struct {
+		UserID string `json:"userId"`
+		Role   string `json:"role"`
+	}
+	if err := readRoomInput(w, r, &input, 2048); err != nil {
+		return err
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	next := room.record
+	if next.Owner != user || input.UserID == next.Owner {
+		return problem(http.StatusForbidden, "Only the owner can change a participant's access.")
+	}
+	if _, member := next.Members[input.UserID]; !member || (input.Role != "view" && input.Role != "edit") {
+		return problem(http.StatusUnprocessableEntity, "Invalid participant or role.")
+	}
+	if next.role(input.UserID) != input.Role {
+		next.Members = maps.Clone(next.Members)
+		next.Members[input.UserID] = input.Role == "edit"
+		if err := c.saveRoom(r.Context(), room, next); err != nil {
+			return err
+		}
+		for _, stream := range room.streams {
+			if stream.UserID == input.UserID {
+				stream.Role = input.Role
+			}
+		}
+		room.broadcast("access", input, true)
+	}
+	writeJSON(w, http.StatusOK, input)
+	return nil
+}
+
 func (c *collaboration) edit(w http.ResponseWriter, r *http.Request, room *liveRoom, user string) error {
 	var input editBatch
 	if err := readRoomInput(w, r, &input, maxBodyBytes); err != nil {
@@ -380,6 +430,9 @@ func (c *collaboration) edit(w http.ResponseWriter, r *http.Request, room *liveR
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	current := room.record
+	if !current.Members[user] {
+		return problem(http.StatusForbidden, "You have view-only access to this board.")
+	}
 	previous := current.Clients[input.ClientID]
 	subscriber := room.streams[input.ClientID]
 	if previous.User != "" && previous.User != user || subscriber != nil && subscriber.UserID != user {
@@ -484,6 +537,23 @@ func newRoomEvent(kind string, value any) roomEvent {
 	return roomEvent{kind: kind, json: data}
 }
 
+// Allocate once per active account, even if it has several tabs open.
+// Caller holds room.mu.
+func (room *liveRoom) colorIndex(user string) int {
+	used := make(map[int]bool)
+	for _, stream := range room.streams {
+		if stream.UserID == user {
+			return stream.ColorIndex
+		}
+		used[stream.ColorIndex] = true
+	}
+	index := 0
+	for used[index] {
+		index++
+	}
+	return index
+}
+
 func streamRoom(w http.ResponseWriter, r *http.Request, room *liveRoom, user profile, auth *authentication) error {
 	id := r.URL.Query().Get("client")
 	if !diagramID.MatchString(id) {
@@ -503,6 +573,8 @@ func streamRoom(w http.ResponseWriter, r *http.Request, room *liveRoom, user pro
 	if prior != nil {
 		close(prior.events)
 	}
+	stream.ColorIndex = room.colorIndex(user.ID)
+	stream.Role = room.record.role(user.ID)
 	room.streams[id] = stream
 	peers := make([]memberCursor, 0, len(room.streams))
 	for _, member := range room.streams {
@@ -514,7 +586,7 @@ func streamRoom(w http.ResponseWriter, r *http.Request, room *liveRoom, user pro
 		Ack      int64           `json:"ack"`
 		Peers    []memberCursor  `json:"peers"`
 	}{room.record.Board, room.record.Revision, client.Seq, peers})
-	room.broadcast("peer", stream.memberCursor, false)
+	room.broadcast("peer", stream.memberCursor, true)
 	room.mu.Unlock()
 
 	defer func() {
@@ -523,7 +595,7 @@ func streamRoom(w http.ResponseWriter, r *http.Request, room *liveRoom, user pro
 		if room.streams[id] == stream {
 			delete(room.streams, id)
 			close(stream.events)
-			room.broadcast("gone", map[string]string{"clientId": id}, false)
+			room.broadcast("gone", map[string]string{"clientId": id}, true)
 		}
 	}()
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")

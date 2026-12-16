@@ -20,6 +20,7 @@ async function request(path, body, signal) {
 
 export const listSharedBoards = () => request(route);
 export const sharedEditor = (id) => '/editor?room=' + encodeURIComponent(id);
+export const changeAccess = (id, userId, role) => request(roomPath(id) + '/access', { userId, role });
 
 function storeInvite({ id, invite }) {
   const url = new URL(sharedEditor(id), location.origin);
@@ -46,7 +47,7 @@ export async function openSharedBoard(id, invite, signal) {
   return invite ? request(roomPath(id) + '/join', { invite }, signal) : request(roomPath(id), undefined, signal);
 }
 
-export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, onError }) {
+export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, onError, onAccess }) {
   const path = roomPath(id);
   const clientId = makeId();
   const peers = new Map();
@@ -59,6 +60,7 @@ export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, 
   let sequence = 0;
   let ack = 0;
   let ready = false;
+  let canEdit = false;
   let paused = false;
   let sending = false;
   let sent = 0;
@@ -69,7 +71,22 @@ export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, 
   let retryTimer;
 
   function report() { onStatus({ ready, pending: pending.length }); }
-  function reportPeers() { onPeers([...peers.values()].filter((peer) => peer.clientId !== clientId)); }
+  function reportPeers() {
+    const self = peers.get(clientId);
+    onPeers([...peers.values()].filter((peer) => peer.userId !== self?.userId), self);
+  }
+
+  function syncAccess() {
+    const role = peers.get(clientId)?.role;
+    canEdit = role === 'owner' || role === 'edit';
+    if (!canEdit) {
+      pending.length = 0;
+      sequence = ack;
+      sent = 0;
+      clearTimeout(failureTimer);
+    }
+    onAccess(canEdit);
+  }
 
   function render() {
     if (!confirmed) return;
@@ -126,7 +143,9 @@ export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, 
         sent = 0;
         onError(error.message);
         render();
-      } else if (error.status === 401 || error.status === 403) {
+      } else if (error.status === 403) {
+        if (canEdit) retryConnection();
+      } else if (error.status === 401) {
         ready = false;
         source?.close();
         onError(error.message);
@@ -150,11 +169,24 @@ export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, 
       ready = true;
       peers.clear();
       for (const peer of snapshot.peers) peers.set(peer.clientId, peer);
+      syncAccess();
       reportPeers();
       render();
       report();
       if (desiredCursor) sendCursor();
       void sendChanges();
+    });
+    source.addEventListener('access', (event) => {
+      const { userId, role } = JSON.parse(event.data);
+      for (const peer of peers.values()) {
+        if (peer.userId === userId) peer.role = role;
+      }
+      if (peers.get(clientId)?.userId === userId) {
+        syncAccess();
+        render();
+        report();
+      }
+      reportPeers();
     });
     source.addEventListener('edit', (event) => {
       const edit = JSON.parse(event.data);
@@ -206,6 +238,7 @@ export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, 
   listen();
   return {
     enqueue(changes) {
+      if (!canEdit) return;
       pending.push({ clientId, sequence: ++sequence, changes });
       report();
       void sendChanges();

@@ -74,7 +74,7 @@ function Preview({ diagram }) {
 }
 
 function BoardCard({ diagram, starred, onStar, onMenu }) {
-  const art = Boolean(diagram.nodes.length || diagram.groups.length || diagram.notes.length);
+  const art = Boolean(diagram.nodes.length || diagram.edges.length || diagram.groups.length || diagram.notes.length);
   return <article className="board-card" data-board={diagram.id}>
     <a className="board-link" href={editorUrl(diagram.id)}>
       <span className={'board-preview' + (art ? '' : ' blank-preview')}>
@@ -287,7 +287,7 @@ export default function Home({ account, onSignOut, signingOut }) {
             <a className="board-link" href={sharedEditor(board.id)}>
               <span className="board-preview shared-preview"><Icon name="users" size={25} /></span>
               <span className="board-meta"><strong>{board.name}</strong>
-                <small>{board.owner ? 'Owned by you' : 'Shared with you'} · {modifiedLabel(board.updatedAt)}</small></span>
+                <small>{board.owner ? 'Owned by you' : board.canEdit ? 'Can edit' : 'View only'} · {modifiedLabel(board.updatedAt)}</small></span>
             </a>
           </article>)}
         </div>

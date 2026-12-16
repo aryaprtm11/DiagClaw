@@ -1,4 +1,4 @@
-import { blank, color, componentAsset, componentScale, createNode, DEFAULT_EDGE_COLOR, DEFAULT_GROUP_COLOR,
+import { arrowSize, blank, color, componentAsset, componentScale, createNode, DEFAULT_EDGE_COLOR, DEFAULT_GROUP_COLOR,
   importDocuments, makeId, MAX_BYTES, normalize, PALETTE, project, sample, unproject } from './core.mjs';
 import { artwork, boardFont, bounds, captionsFor, illustrationDefinitions, resizeHandles, resizeItem, svgFile } from './graphics.mjs';
 import { cloudRequest, local } from './storage.mjs';
@@ -6,6 +6,7 @@ import { Icon } from './Icon.jsx';
 import { applyBoardChanges, boardChanges, boardUndo } from './board-changes.mjs';
 import { connectSharedBoard, createSharedBoard, openSharedBoard, ownInvite, refreshInvite, sharedEditor } from './collaboration.mjs';
 import { createLaserPointer } from './laser-pointer.mjs';
+import { arrowPath, connectorHandles, connectorRoute, endpoint, moveConnector } from './connectors.mjs';
 
 function setupTooltips(studio, listen) {
   const tooltip = studio.querySelector('#board-tooltip');
@@ -88,6 +89,7 @@ export function mountEditor(publishView) {
   let room;
   let live;
   let roomReady = false;
+  let readOnly = Boolean(roomID);
   let connection = { ready: false, pending: 0 };
   let deferredRemote = false;
   let creatingRoom = false;
@@ -165,7 +167,7 @@ export function mountEditor(publishView) {
   }
 
   function commit(change, refreshPanel = true, prior = model) {
-    if (roomID && !roomReady) return;
+    if (readOnly || (roomID && !roomReady)) return;
     const previous = structuredClone(prior);
     const draft = structuredClone(model);
     change(draft);
@@ -190,6 +192,7 @@ export function mountEditor(publishView) {
   }
 
   function step(direction) {
+    if (readOnly) return;
     const timeline = history();
     const [from, to] = direction === 'undo' ? [timeline.past, timeline.future] : [timeline.future, timeline.past];
     if (roomID) {
@@ -252,6 +255,7 @@ export function mountEditor(publishView) {
   }
 
   function setTool(next, component) {
+    if (readOnly && !['select', 'hand', 'laser'].includes(next)) return;
     if (next !== 'laser' && drag?.type === 'laser') {
       laser.finish(drag.stroke);
       drag = null;
@@ -307,6 +311,7 @@ export function mountEditor(publishView) {
   }
 
   function openComponents() {
+    if (readOnly) return;
     selectLibraryTab('components');
     showLibrary(true);
     $('#search').focus();
@@ -323,7 +328,7 @@ export function mountEditor(publishView) {
       kind, name, open: !closed.has(kind),
       rows: model[kind].map((item) => ({
         id: item.id,
-        label: item.label || (kind === 'edges' ? names.get(item.from) + ' → ' + names.get(item.to) : name.slice(0, -1)),
+        label: item.label || (kind === 'edges' ? (names.get(item.from) || 'Point') + ' → ' + (names.get(item.to) || 'Point') : name.slice(0, -1)),
         icon: item.type || symbol
       }))
     }));
@@ -336,8 +341,8 @@ export function mountEditor(publishView) {
     let point = item;
     if (kind === 'groups') point = { x: item.x + item.width / 2, y: item.y + item.height / 2 };
     if (kind === 'edges') {
-      const endpoints = model.nodes.filter(({ id }) => id === item.from || id === item.to);
-      const [from, to] = endpoints;
+      const nodes = new Map(model.nodes.map((node) => [node.id, node]));
+      const from = endpoint(item.from, nodes), to = endpoint(item.to, nodes);
       point = from && to ? { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 } : { x: 0, y: 0 };
     }
     if (tool !== 'select') setTool('select');
@@ -352,7 +357,7 @@ export function mountEditor(publishView) {
   }
 
   function panel() {
-    render({ panel: { diagram: model, item: target(), kind: selected?.kind, shared: Boolean(roomID), revision: ++panelRevision } });
+    render({ panel: { diagram: model, item: target(), kind: selected?.kind, shared: Boolean(roomID), readOnly, revision: ++panelRevision } });
   }
 
   function viewport() {
@@ -364,6 +369,13 @@ export function mountEditor(publishView) {
   }
 
   function drawHandles() {
+    if (readOnly) { handles.replaceChildren(); return; }
+    if (selected?.kind === 'edges' && target()) {
+      const edge = drag?.type === 'connector' && drag.preview ? drag.preview : target();
+      const nodes = new Map(model.nodes.map((node) => [node.id, node]));
+      handles.innerHTML = connectorHandles(connectorRoute(edge, nodes), zoom);
+      return;
+    }
     const item = drag?.type === 'resize' && drag.preview ? drag.preview : target();
     handles.innerHTML = resizeHandles(selected?.kind, item, zoom, usesCustomIcon(item));
   }
@@ -393,7 +405,7 @@ export function mountEditor(publishView) {
     const { w, h } = viewport();
     const box = bounds(model);
     zoom = Math.min(1.15, Math.max(.12, Math.min((w - 45) / box.width, (h - 139) / box.height)));
-    if (!model.nodes.length && !model.groups.length && !model.notes.length) zoom = 1;
+    if (!model.nodes.length && !model.edges.length && !model.groups.length && !model.notes.length) zoom = 1;
     pan = { x: -(box.x + box.width / 2) * zoom, y: -(box.y + box.height / 2) * zoom };
     transform();
   }
@@ -413,16 +425,16 @@ export function mountEditor(publishView) {
     if (drag?.preview && drag.type === 'group') {
       display = { ...model, groups: [...model.groups, drag.preview] };
     }
-    if (drag?.preview && drag.type === 'resize') {
+    if (drag?.preview && (drag.type === 'resize' || drag.type === 'connector')) {
       const { kind, id, preview } = drag;
       display = { ...model, [kind]: model[kind].map((item) => item.id === id ? preview : item) };
     }
     scene.setAttribute('font-family', boardFont(display).family);
     const captions = captionsFor(display);
-    scene.innerHTML = artwork(display, { selected, interactive: true, source, illustrations, captions });
+    scene.innerHTML = artwork(display, { selected, interactive: true, source: drag?.snapId || source, illustrations, captions });
     drawHandles();
     grid.style.display = model.grid ? '' : 'none';
-    const showEmpty = (!roomID || roomReady) && !model.nodes.length && !model.groups.length && !model.notes.length && tool === 'select';
+    const showEmpty = (!roomID || roomReady) && !model.nodes.length && !model.edges.length && !model.groups.length && !model.notes.length && tool === 'select';
     if (showEmpty !== empty) {
       empty = showEmpty;
       render({ empty });
@@ -430,12 +442,12 @@ export function mountEditor(publishView) {
     const box = bounds(display, captions);
     const map = $('#minimap > svg');
     map.setAttribute('viewBox', `${box.x - 15} ${box.y - 15} ${box.width + 30} ${box.height + 30}`);
-    const points = new Map(display.nodes.map((node) => [node.id, project(node.x, node.y)]));
-    map.innerHTML = display.edges.map(({ from, to }) => {
-      const a = points.get(from), b = points.get(to);
-      return a && b ? `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="var(--accent-line)" stroke-width="3"/>` : '';
+    const nodes = new Map(display.nodes.map((node) => [node.id, node]));
+    map.innerHTML = display.edges.map((edge) => {
+      const route = connectorRoute(edge, nodes);
+      return route ? `<polyline points="${route.points.join(' ')}" fill="none" stroke="var(--accent-line)" stroke-width="3"/>` : '';
     }).join('') + display.nodes.map((node) => {
-      const p = points.get(node.id);
+      const p = project(node.x, node.y);
       return `<rect x="${p.x - 10}" y="${p.y - 8}" width="20" height="16" rx="4" fill="${color(node.color)}" fill-opacity=".65"/>`;
     }).join('');
   }
@@ -460,6 +472,7 @@ export function mountEditor(publishView) {
   }
 
   function removeSelected() {
+    if (readOnly) return;
     const item = target();
     if (!item) return;
     const { kind, id } = selected;
@@ -478,6 +491,7 @@ export function mountEditor(publishView) {
   }
 
   function duplicateSelection() {
+    if (readOnly) return;
     const item = target();
     if (!item || !positionLimits[selected.kind]) return;
     const { kind } = selected;
@@ -489,7 +503,7 @@ export function mountEditor(publishView) {
   }
 
   function nudgeSelection(horizontal, vertical, distance) {
-    if (tool !== 'select' || space || !target() || !positionLimits[selected.kind]) return false;
+    if (readOnly || tool !== 'select' || space || !target() || !positionLimits[selected.kind]) return false;
     const { kind, id } = selected;
     commit((draft) => {
       const item = draft[kind].find((entry) => entry.id === id);
@@ -540,6 +554,7 @@ export function mountEditor(publishView) {
 
   const snap = (value) => Math.max(-250, Math.min(250, Math.round(value * 2) / 2));
   function place(component, position) {
+    if (readOnly) return;
     if (!PALETTE.some((item) => item.id === component) && !model.icons.some((item) => item.id === component)) return;
     if (model.nodes.length >= 400) return notify('This diagram already has 400 components.');
     const item = createNode(component, snap(position.x), snap(position.y));
@@ -563,9 +578,10 @@ export function mountEditor(publishView) {
       return;
     }
     if (model.edges.length >= 900) return notify('This diagram already has 900 connectors.');
-    const item = { id: makeId(), from: source, to: id, label: '', color: DEFAULT_EDGE_COLOR, arrow: true };
-    source = null;
+    const item = { id: makeId(), from: source, to: id, label: '', color: DEFAULT_EDGE_COLOR, arrow: true, arrowSize: 100, waypoints: [] };
+    setTool('select');
     selected = { kind: 'edges', id: item.id };
+    showInspector(true);
     commit((draft) => draft.edges.push(item));
   }
 
@@ -588,18 +604,39 @@ export function mountEditor(publishView) {
     if (tool === 'select') select(kind, id);
   }
 
+  function previewConnector(current, event) {
+    const { item, route, handle } = current;
+    if (handle === 'from' || handle === 'to') {
+      const hit = document.elementsFromPoint(event.clientX, event.clientY)
+        .map((element) => element.closest('[data-kind="nodes"]')).find(Boolean);
+      current.snapId = hit?.dataset.id;
+    }
+    const next = moveConnector(item, route, handle, worldPoint(canvasPoint(event)), current.snapId);
+    const duplicate = typeof next.from === 'string' && typeof next.to === 'string' &&
+      model.edges.some((edge) => edge.id !== item.id && edge.from === next.from && edge.to === next.to);
+    current.preview = !duplicate && connectorRoute(next, current.nodes) ? next : null;
+    current.invalid = duplicate ? 'These components are already connected.' : 'Choose two different endpoints.';
+  }
+
   listen(canvas, 'contextmenu', (event) => event.preventDefault());
   listen(canvas, 'pointerdown', (event) => {
     if (![0, 1, 2].includes(event.button) || drag) return;
     if (roomID && !roomReady) return;
     const item = event.target.closest('[data-kind]');
     const grip = event.button === 0 && activeTool() === 'select' && event.target.closest('[data-resize]');
+    const handle = !readOnly && event.button === 0 && activeTool() === 'select' && event.target.closest('[data-connector]');
     canvas.focus({ preventScroll: true });
     if (event.button !== 0) event.preventDefault();
     const type = activeTool() === 'hand' || event.button !== 0 ? 'pan' : ['group', 'laser'].includes(tool) ? tool : 'select';
     const start = canvasPoint(event);
     drag = { type, start, id: item?.dataset.id, kind: item?.dataset.kind, pointer: event.pointerId, moved: false };
-    if (grip) {
+    if (handle) {
+      const edge = target();
+      const nodes = new Map(model.nodes.map((node) => [node.id, node]));
+      Object.assign(drag, selected, { type: 'connector', item: edge, handle: handle.dataset.connector,
+        route: connectorRoute(edge, nodes), nodes });
+      canvas.classList.add('routing');
+    } else if (grip) {
       const entry = target();
       Object.assign(drag, selected, { type: 'resize', corner: grip.dataset.resize, item: entry, customIcon: usesCustomIcon(entry), zoom });
       canvas.classList.add('resizing');
@@ -610,7 +647,7 @@ export function mountEditor(publishView) {
     } else if (type === 'laser') {
       drag.stroke = makeId();
       traceLaser(event, drag.stroke);
-    } else if (type === 'select' && tool === 'select' && positionLimits[drag.kind]) {
+    } else if (!readOnly && type === 'select' && tool === 'select' && positionLimits[drag.kind]) {
       drag.prior = structuredClone(model);
     }
     canvas.setPointerCapture(event.pointerId);
@@ -632,6 +669,9 @@ export function mountEditor(publishView) {
     if (drag.type === 'pan') {
       pan = { x: drag.pan.x + dx, y: drag.pan.y + dy };
       transform();
+    } else if (drag.type === 'connector') {
+      previewConnector(drag, event);
+      draw();
     } else if (drag.type === 'resize') {
       const { kind, item, corner, customIcon, zoom: startZoom } = drag;
       drag.preview = { ...item, ...resizeItem(kind, item, corner, { x: dx / startZoom, y: dy / startZoom }, customIcon) };
@@ -662,7 +702,7 @@ export function mountEditor(publishView) {
     if (!drag || event.pointerId !== drag.pointer) return;
     const current = drag;
     drag = null;
-    canvas.classList.remove('dragging', 'resizing');
+    canvas.classList.remove('dragging', 'resizing', 'routing');
     if (current.type === 'laser') {
       lastPick = null;
       if (!cancelled) traceLaser(event, current.stroke);
@@ -681,6 +721,19 @@ export function mountEditor(publishView) {
     }
     if (current.type === 'pan') {
       lastPick = null;
+      return;
+    }
+    if (current.type === 'connector') {
+      lastPick = null;
+      if (!current.moved) return;
+      previewConnector(current, event);
+      draw();
+      if (!current.preview) return notify(current.invalid);
+      const key = ['from', 'to'].includes(current.handle) ? current.handle : 'waypoints';
+      commit((draft) => {
+        const edge = draft.edges.find(({ id }) => id === current.id);
+        if (edge) edge[key] = current.preview[key];
+      });
       return;
     }
     if (current.type === 'resize') {
@@ -768,6 +821,12 @@ export function mountEditor(publishView) {
 
   listen(inspector, 'input', (event) => {
     if (event.target.type === 'color') event.target.nextElementSibling.value = event.target.value;
+    if (event.target.dataset.field === 'arrowSize' && selected?.kind === 'edges') {
+      const size = arrowSize(event.target.valueAsNumber);
+      const arrow = scene.querySelector(`[data-id="${selected.id}"] .connector-arrow`);
+      arrow?.setAttribute('d', arrowPath(size));
+      inspector.querySelector('.arrow-size output').value = size + '%';
+    }
   });
 
   listen(inspector, 'keydown', (event) => {
@@ -783,11 +842,23 @@ export function mountEditor(publishView) {
     canvas.focus({ preventScroll: true });
   });
 
+  function changeField(key, value) {
+    const current = selected;
+    commit((draft) => {
+      const entry = current ? draft[current.kind].find(({ id }) => id === current.id) : draft;
+      if (entry) entry[key] = value;
+    }, key === 'arrow');
+  }
+  listen(inspector, 'rich-change', (event) => {
+    const key = event.target.dataset.field;
+    if (key === 'description' || key === 'subtitle') changeField(key, event.detail);
+  });
   listen(inspector, 'change', (event) => {
     const input = event.target;
     const key = input.dataset.field;
     if (!key) return;
     let value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? snap(input.valueAsNumber || 0) : input.value.trim();
+    if (key === 'arrowSize') value = arrowSize(input.valueAsNumber);
     if (key === 'scale') {
       value = componentScale(Number.isFinite(input.valueAsNumber) ? input.valueAsNumber / 100 : target()?.scale);
     }
@@ -795,23 +866,19 @@ export function mountEditor(publishView) {
     if (key === 'label' && selected?.kind === 'nodes' && !value) value = 'Component';
     if (key === 'width' || key === 'height') value = Math.max(1, value);
     if (input.type !== 'checkbox') input.value = key === 'scale' ? Math.round(value * 100) : value;
-    const current = selected;
-    commit((draft) => {
-      const entry = current ? draft[current.kind].find(({ id }) => id === current.id) : draft;
-      if (entry) entry[key] = value;
-    }, false);
+    changeField(key, value);
   });
 
-  function modal(title, body) {
+  function modal(title, body, participants = false) {
     if (signal.aborted) return;
-    render({ dialog: { title, body } });
+    render({ dialog: { title, body, participants } });
     if (!dialog.open) dialog.showModal();
   }
 
   function collaborationDialog() {
     if (!roomID) {
       modal('Collaborate on this board', <>
-        <p>Create a shared board from this diagram. People you invite can edit together and see each other’s cursors.</p>
+        <p>People with the link join as viewers. Give them edit access in Shared board.</p>
         <div className="dialog-buttons"><button className="button button-secondary" data-action="close-dialog">Cancel</button>
           <button className="button button-primary" data-action="start-collaboration">Create shared board</button></div>
       </>);
@@ -819,7 +886,7 @@ export function mountEditor(publishView) {
     }
     const invite = room?.owner ? ownInvite(roomID) : '';
     modal('Shared board', <>
-      <p>{room?.owner ? 'Anyone signed in with the active invitation can join and edit this board.' : 'You can edit this board with the other participants.'}</p>
+      {room?.owner && <p>New participants join with view access. You can change access while they’re here.</p>}
       {invite && <label className="field">Invite link<input id="share-link" type="text" value={invite} readOnly /></label>}
       <div className="dialog-buttons">
         {room?.owner && <button className={'button ' + (invite ? 'button-secondary' : 'button-primary')}
@@ -827,7 +894,7 @@ export function mountEditor(publishView) {
         {invite && <button className="button button-primary" data-action="copy-invite">Copy link</button>}
         {!room?.owner && <button className="button button-secondary" data-action="close-dialog">Done</button>}
       </div>
-    </>);
+    </>, true);
   }
 
   function receiveSharedBoard(next) {
@@ -849,7 +916,20 @@ export function mountEditor(publishView) {
       if (invite) window.history.replaceState(null, '', sharedEditor(roomID));
       live = connectSharedBoard(roomID, {
         onDiagram: receiveSharedBoard,
-        onPeers: (peers) => render({ peers }),
+        onPeers: (peers, self) => render({ peers, self }),
+        onAccess: (canEdit) => {
+          if (readOnly === !canEdit) return;
+          readOnly = !canEdit;
+          if (readOnly) {
+            if (drag && drag.type !== 'laser') finishPointer({ pointerId: drag.pointer }, true);
+            histories.clear();
+            setTool('select');
+            showLibrary(false);
+          }
+          render({ readOnly });
+          panel();
+          if (roomReady) notify(readOnly ? 'You now have view-only access.' : 'You can now edit this board.');
+        },
         onLaser: (clientId, samples) => {
           for (const point of samples) laser.sample(clientId + '/' + point.id, point);
         },
@@ -1102,7 +1182,7 @@ export function mountEditor(publishView) {
       } finally { creatingRoom = false; }
     },
     'renew-invite': async () => {
-      if (ownInvite(roomID) && !window.confirm('Replace this link? People already on the board can keep editing.')) return;
+      if (ownInvite(roomID) && !window.confirm('Replace this link? Existing participants keep their access.')) return;
       await refreshInvite(roomID);
       collaborationDialog();
     },
@@ -1145,6 +1225,9 @@ export function mountEditor(publishView) {
     'zoom-in': () => zoomTo(zoom * 1.2),
     'zoom-reset': () => zoomTo(1),
     'toggle-grid': () => commit((draft) => { draft.grid = !draft.grid; }),
+    'reset-route': () => {
+      if (selected?.kind === 'edges') commit((draft) => { draft.edges.find((edge) => edge.id === selected.id).waypoints = []; });
+    },
     'toggle-minimap': () => {
       render({ map: $('#minimap').hidden });
     },
@@ -1236,6 +1319,7 @@ export function mountEditor(publishView) {
     }
   });
   listen($('.library-tabs'), 'keydown', (event) => {
+    if (readOnly) return;
     const tab = event.target.closest('[data-library-tab]');
     if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
@@ -1247,6 +1331,10 @@ export function mountEditor(publishView) {
   listen(document, 'keydown', (event) => {
     if (event.defaultPrevented || dialog.open || boardMenu.matches(':popover-open') || event.target.closest('input, textarea, select, [contenteditable]')) return;
     const key = event.key.toLowerCase();
+    if (drag?.type === 'connector') {
+      if (key === 'escape') finishPointer({ pointerId: drag.pointer }, true);
+      return;
+    }
     const mod = event.ctrlKey || event.metaKey;
     if (event.target.closest('[data-kind]') && ['enter', ' '].includes(key)) {
       const data = event.target.closest('[data-kind]').dataset;
@@ -1301,7 +1389,7 @@ export function mountEditor(publishView) {
     observer = new ResizeObserver(transform);
     observer.observe(canvas);
     if (roomID) {
-      render({ shared: true, roomLoading: true });
+      render({ shared: true, roomID, readOnly, roomLoading: true });
       status();
       void startSharedBoard(new URLSearchParams(url.hash.slice(1)).get('invite'));
     }

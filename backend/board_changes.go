@@ -21,7 +21,7 @@ type boardObject = map[string]json.RawMessage
 var boardFields = map[string]string{
 	"diagram": " name description grid arrows font ",
 	"nodes":   " type x y scale label subtitle description color iconPlane ",
-	"edges":   " from to label color arrow style waypoints ",
+	"edges":   " from to label color arrow arrowSize style waypoints ",
 	"groups":  " x y width height label color ",
 	"notes":   " x y label color ",
 	"icons":   " label image iconPlane ",
@@ -63,6 +63,27 @@ func setBoardFields(object boardObject, change boardChange) error {
 		}
 	}
 	return nil
+}
+
+// Attached ends refer to a component. A detached end is a grid coordinate.
+type connectorEnd struct {
+	id   string
+	x, y float64
+}
+
+func parseConnectorEnd(raw json.RawMessage, nodes map[string]bool) (connectorEnd, bool) {
+	if id := rawString(raw); id != "" {
+		return connectorEnd{id: id}, nodes[id]
+	}
+	var point struct {
+		X *float64 `json:"x"`
+		Y *float64 `json:"y"`
+	}
+	if json.Unmarshal(raw, &point) != nil || point.X == nil || point.Y == nil {
+		return connectorEnd{}, false
+	}
+	p := connectorEnd{x: *point.X, y: *point.Y}
+	return p, p.x >= -250 && p.x <= 250 && p.y >= -250 && p.y <= 250
 }
 
 func applyBoardChanges(model json.RawMessage, changes []boardChange) (json.RawMessage, error) {
@@ -130,8 +151,9 @@ func applyBoardChanges(model json.RawMessage, changes []boardChange) (json.RawMe
 	edges := collections["edges"]
 	kept := edges[:0]
 	for _, edge := range edges {
-		from, to := rawString(edge["from"]), rawString(edge["to"])
-		if from != to && nodes[from] && nodes[to] {
+		from, validFrom := parseConnectorEnd(edge["from"], nodes)
+		to, validTo := parseConnectorEnd(edge["to"], nodes)
+		if validFrom && validTo && from != to {
 			kept = append(kept, edge)
 		}
 	}

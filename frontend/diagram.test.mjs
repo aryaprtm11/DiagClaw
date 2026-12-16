@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { blank, createNode, importDocuments, normalize, project, sample, unproject } from './src/core.mjs';
 import { artwork, bounds, resizeItem, svgFile } from './src/graphics.mjs';
 import { applyBoardChanges, boardChanges, boardUndo } from './src/board-changes.mjs';
+import { arrowPath, connectorHandles, connectorRoute, moveConnector } from './src/connectors.mjs';
 
 test('shared edits merge different fields and undo respects changes from another editor', () => {
   const starting = normalize(sample());
@@ -173,4 +174,88 @@ test('group text follows the projected edge and fits outside component captions'
   const after = bounds(diagram);
   assert.ok(after.y + after.height > before.y + before.height + 90);
   assert.doesNotMatch(artwork(diagram, { labels: false }), /group-label/);
+});
+
+test('selection raises a covered component without reordering the saved diagram', () => {
+  const board = blank();
+  const back = createNode('gateway', 0, 0);
+  const front = createNode('external', 1, 0);
+  board.nodes.push(back, front);
+  const saved = svgFile(board);
+  const selected = { kind: 'nodes', id: back.id };
+  const raised = artwork(board, { interactive: true, selected });
+  assert.ok(raised.indexOf(front.id) < raised.indexOf(back.id));
+  const normal = artwork(board, { interactive: true });
+  assert.ok(normal.indexOf(front.id) > normal.indexOf(back.id));
+  assert.equal(svgFile(board), saved);
+  assert.equal(board.nodes[0], back);
+});
+
+test('connector ends can be freed, bent and reattached without mutating the original', () => {
+  const board = normalize(sample());
+  const nodes = new Map(board.nodes.map((node) => [node.id, node]));
+  const edge = board.edges[0];
+  const route = connectorRoute(edge, nodes);
+  const handles = connectorHandles(route, 2);
+  assert.match(handles, /data-connector="from"/);
+  assert.match(handles, /data-connector="to"/);
+  assert.match(handles, /data-connector="add-0"/);
+  const free = moveConnector(edge, route, 'to', { x: 190, y: 17 });
+  assert.deepEqual(free.to, { x: 3, y: -2 });
+  assert.equal(edge.to, board.nodes[1].id);
+  const bent = moveConnector(free, connectorRoute(free, nodes), 'add-0', { x: 38, y: 17 });
+  assert.deepEqual(bent.waypoints, [{ x: 1, y: 0 }]);
+  const moved = moveConnector(bent, connectorRoute(bent, nodes), 'bend-0', { x: 0, y: 77 });
+  assert.deepEqual(moved.waypoints, [{ x: 2, y: 2 }]);
+  const linked = moveConnector(moved, connectorRoute(moved, nodes), 'from', { x: 0, y: 0 }, board.nodes[3].id);
+  assert.equal(linked.from, board.nodes[3].id);
+  assert.deepEqual(linked.waypoints, moved.waypoints);
+  assert.equal(connectorRoute({ ...linked, to: linked.from }, nodes), null);
+});
+
+test('free connectors and arrow sizes survive sync, undo and export', () => {
+  const board = normalize(sample());
+  assert.equal(board.edges[0].arrowSize, 100);
+  const next = structuredClone(board);
+  Object.assign(next.edges[0], { from: { x: 45, y: 0 }, to: { x: 50, y: 0 }, arrowSize: 250 });
+  const shared = applyBoardChanges(board, boardChanges(board, next));
+  const [restored] = importDocuments(JSON.parse(JSON.stringify(shared)));
+  assert.deepEqual(restored.edges[0], next.edges[0]);
+  const undone = applyBoardChanges(shared, boardUndo(shared, boardChanges(shared, board, true)));
+  assert.deepEqual(undone.edges, board.edges);
+  restored.nodes = [];
+  const only = normalize(restored);
+  assert.equal(only.edges.length, 1);
+  assert.ok(bounds(only).x + bounds(only).width > 1900);
+  const svg = svgFile(only);
+  assert.ok(svg.includes(arrowPath(250)));
+  assert.doesNotMatch(svg, /connector-handle|NaN/);
+  only.edges[0].arrow = false;
+  assert.doesNotMatch(svgFile(only), /connector-arrow/);
+  assert.equal(arrowPath(0), arrowPath(50));
+  assert.equal(arrowPath(999), arrowPath(300));
+});
+
+test('formatted text is limited to supported marks and round-trips through shared edits and exports', () => {
+  const board = blank();
+  board.nodes.push(createNode('gateway', 0, 0));
+  const next = structuredClone(board);
+  next.nodes[0].subtitle = [
+    { level: 1, runs: [{ text: 'Gateway' }] },
+    { level: 2, runs: [{ text: 'Private ', italic: true }, { text: '<IP>', bold: true, underline: true }] }
+  ];
+  next.description = next.nodes[0].description = next.nodes[0].subtitle;
+  const shared = applyBoardChanges(board, boardChanges(board, next));
+  const [imported] = importDocuments(JSON.parse(JSON.stringify(shared)));
+  assert.deepEqual(imported.nodes[0], next.nodes[0]);
+  assert.deepEqual(imported.description, next.description);
+  const svg = svgFile(imported);
+  assert.match(svg, /font-size="17" font-weight="700"[^>]*>Gateway/);
+  assert.match(svg, /font-size="14" font-weight="700"[^>]*><tspan font-style="italic">Private <\/tspan>/);
+  assert.match(svg, /<tspan font-weight="700" text-decoration="underline">&lt;IP&gt;<\/tspan>/);
+  assert.doesNotMatch(svg, /<IP>/);
+  const undone = applyBoardChanges(shared, boardUndo(shared, boardChanges(shared, board, true)));
+  assert.equal(undone.nodes[0].subtitle, board.nodes[0].subtitle);
+  next.nodes[0].subtitle = [{ level: 12, runs: [{ text: 'x'.repeat(600), bold: 'bad', extra: true }] }];
+  assert.equal(normalize(next).nodes[0].subtitle, 'x'.repeat(500));
 });

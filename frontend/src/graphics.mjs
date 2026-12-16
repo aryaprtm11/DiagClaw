@@ -1,4 +1,6 @@
 import { color, componentAsset, componentScale, esc, project, unproject } from './core.mjs';
+import { blocksOf } from './rich-text.mjs';
+import { arrowPath, connectorRoute } from './connectors.mjs';
 
 export function boardFont(model) {
   const name = model.font === 'Poppins' ? 'Poppins' : 'Forum';
@@ -7,43 +9,66 @@ export function boardFont(model) {
 }
 
 const metrics = globalThis.document?.createElement('canvas').getContext('2d');
-function textWidth(text, font, size, weight = 400) {
+function textWidth(text, font, size, weight = 400, italic = false) {
   if (!metrics) return text.length * size * .6;
-  metrics.font = `${weight} ${size}px ${font}`;
+  metrics.font = `${italic ? 'italic ' : ''}${weight} ${size}px ${font}`;
   return Math.ceil(metrics.measureText(text).width);
 }
 
-function subtitleRows(subtitle, font) {
-  if (!subtitle) return [];
+function subtitleLayout(subtitle, font) {
   const rows = [];
-  for (const paragraph of subtitle.split(/\r\n?|\n/)) {
-    let line = '';
-    for (const word of paragraph.split(/\s+/)) {
-      const next = line ? line + ' ' + word : word;
-      if (textWidth(next, font, 11) <= 180) {
-        line = next;
-        continue;
+  let height = 0;
+  if (!subtitle) return { rows, height };
+  for (const { level, runs } of blocksOf(subtitle)) {
+    const size = [11, 17, 14][level];
+    let parts = [], width = 0;
+    function finish() {
+      height += size + 3;
+      rows.push({ parts, width, size, y: 45 + height, level });
+      parts = [];
+      width = 0;
+    }
+    for (const run of runs) {
+      const measure = (text) => textWidth(text, font, size, run.bold || level ? 700 : 400, run.italic);
+      function append(text) {
+        const last = parts.at(-1);
+        const prior = last?.run === run ? last.text : '';
+        const delta = measure(prior + text) - (prior ? measure(prior) : 0);
+        if (width + delta > 180) return false;
+        if (prior) last.text += text;
+        else parts.push({ text, run });
+        width += delta;
+        return true;
       }
-      if (line) rows.push(line);
-      line = '';
-      for (const char of word) {
-        if (textWidth(line + char, font, 11) > 180) {
-          rows.push(line);
-          line = '';
+      for (const word of run.text.match(/\s*\S+|\s+$/gu) || []) {
+        if (append(word)) continue;
+        if (parts.length) finish();
+        const trimmed = word.trimStart();
+        if (!trimmed || append(trimmed)) continue;
+        for (const char of trimmed) {
+          if (!append(char)) { finish(); append(char); }
         }
-        line += char;
       }
     }
-    rows.push(line);
+    finish();
   }
-  return rows;
+  return { rows, height };
+}
+
+function subtitleLine({ parts, y, size, level }) {
+  const content = parts.map(({ text, run }) => {
+    const attrs = (run.bold ? ' font-weight="700"' : '') + (run.italic ? ' font-style="italic"' : '') +
+      (run.underline ? ' text-decoration="underline"' : '');
+    return attrs ? `<tspan${attrs}>${esc(text)}</tspan>` : esc(text);
+  }).join('');
+  return `<text x="0" y="${y}" text-anchor="middle" fill="#53545c" font-size="${size}"${level ? ' font-weight="700"' : ''} xml:space="preserve">${content}</text>`;
 }
 
 function nodeCaption(node, font) {
   const label = node.label.length > 23 ? node.label.slice(0, 22) + '…' : node.label;
-  const rows = subtitleRows(node.subtitle, font);
-  const width = Math.max(53, textWidth(label, font, 14), ...rows.map((row) => textWidth(row, font, 11))) + 20;
-  return { label, rows, width, height: 22 + rows.length * 14 };
+  const { rows, height } = subtitleLayout(node.subtitle, font);
+  const width = Math.max(53, textWidth(label, font, 14), ...rows.map((row) => row.width)) + 20;
+  return { label, rows, width, height: 22 + height };
 }
 
 // Follow the lower-right edge from the bottom corner towards decreasing grid Y.
@@ -169,22 +194,6 @@ export function illustrationDefinitions(illustrations) {
   return [...illustrations].map(([id, href]) => componentPicture(href, id)).join('');
 }
 
-function pathFor(a, b, waypoints = []) {
-  const mid = (a.x + b.x) / 2;
-  const stops = waypoints.length ? [a, ...waypoints, b] : [a, { x: mid, y: a.y }, { x: mid, y: b.y }, b];
-  const points = stops.map(({ x, y }) => project(x, y))
-    .map(({ x, y }) => [x, y - 3])
-    .filter(([x, y], index, list) => index === 0 || x !== list[index - 1][0] || y !== list[index - 1][1]);
-  if (points.length < 2) return null;
-  const end = points.at(-1);
-  const before = points.at(-2);
-  const length = Math.hypot(end[0] - before[0], end[1] - before[1]);
-  const gap = Math.min(29, length * .65);
-  end[0] -= (end[0] - before[0]) / length * gap;
-  end[1] -= (end[1] - before[1]) / length * gap;
-  return { points, angle: Math.atan2(end[1] - before[1], end[0] - before[0]) * 180 / Math.PI };
-}
-
 const accessibility = (kind, item, interactive) => interactive
   ? `class="scene-item" data-kind="${kind}" data-id="${item.id}" role="button" tabindex="0" aria-label="${esc(item.label || kind)}"`
   : '';
@@ -194,6 +203,13 @@ export function artwork(model, options = {}) {
   const { selected, interactive, source, illustrations, labels = true } = options;
   const captions = options.captions ?? (labels ? captionsFor(model) : null);
   const picked = (item) => selected?.id === item.id;
+  // Lift a selection locally without changing document order or exported layers.
+  let foreground = '';
+  function layer(kind, item, markup) {
+    if (!interactive || !picked(item)) return markup;
+    foreground = kind === 'groups' ? `<g data-kind="groups" data-id="${item.id}">${markup}</g>` : markup;
+    return '';
+  }
   const nodes = new Map(model.nodes.map((node) => [node.id, node]));
   const icons = new Map(model.icons.map((item) => [item.id, item]));
   const groups = model.groups.map((group) => {
@@ -205,50 +221,48 @@ export function artwork(model, options = {}) {
     const c = color(group.color);
     return `<g ${accessibility('groups', group, interactive)}>
       <polygon points="${poly(points)}" fill="${c}" fill-opacity=".7" stroke="${picked(group) ? shade(c, -.4) : c}" stroke-width="${picked(group) ? 2.5 : 1}" stroke-linejoin="round"/>
-      ${labels && group.label ? `<text class="group-label" transform="translate(${caption.start} ${caption.baseline}) rotate(${edgeAngle * 180 / Math.PI})" fill="#17191f" font-weight="700" font-size="${caption.size}">${esc(group.label)}</text>` : ''}
+      ${labels && group.label ? layer('groups', group, `<text class="group-label" transform="translate(${caption.start} ${caption.baseline}) rotate(${edgeAngle * 180 / Math.PI})" fill="#17191f" font-weight="700" font-size="${caption.size}">${esc(group.label)}</text>`) : ''}
     </g>`;
   });
   const paths = model.edges.map((edge) => {
-    const a = nodes.get(edge.from);
-    const b = nodes.get(edge.to);
-    const route = a && b && pathFor(a, b, edge.waypoints);
+    const route = connectorRoute(edge, nodes);
     if (!route) return '';
     const { points, angle } = route;
     const end = points.at(-1);
-    const middle = points[Math.floor(points.length / 2)];
+    const middle = points.length === 2 ? [(points[0][0] + end[0]) / 2, (points[0][1] + end[1]) / 2] : points[Math.floor(points.length / 2)];
     const c = color(edge.color);
     const line = poly(points);
-    return `<g ${accessibility('edges', edge, interactive)}>
+    return layer('edges', edge, `<g ${accessibility('edges', edge, interactive)}>
       ${interactive ? `<polyline points="${line}" fill="none" stroke="transparent" stroke-width="17"/>` : ''}
       <polyline points="${line}" fill="none" stroke="#fffaf6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
       <polyline points="${line}" fill="none" stroke="${c}" stroke-width="${picked(edge) ? 3.6 : 2.3}" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${edge.style === 'DOTTED' ? '1 5' : edge.style === 'DASHED' ? '8 5' : 'none'}" pointer-events="none"/>
-      ${edge.arrow && model.arrows ? `<path d="M-7-4 1 0-7 4Z" transform="translate(${end[0]} ${end[1]}) rotate(${angle})" fill="${c}" pointer-events="none"/>` : ''}
+      ${edge.arrow && model.arrows ? `<path class="connector-arrow" d="${arrowPath(edge.arrowSize)}" transform="translate(${end[0]} ${end[1]}) rotate(${angle})" fill="${c}"/>` : ''}
       ${labels && edge.label ? `<text x="${middle[0]}" y="${middle[1] - 8}" text-anchor="middle" fill="${shade(c, -.35)}" font-size="13" paint-order="stroke" stroke="#fffaf6" stroke-width="4">${esc(edge.label)}</text>` : ''}
-    </g>`;
+    </g>`);
   });
   const shapes = model.nodes.slice().sort((a, b) => a.x + a.y - b.x - b.y).map((node) => {
     const { x, y } = project(node.x, node.y);
     const { width, height, label, rows } = captions?.nodes.get(node) ?? {};
     const ring = picked(node) || source === node.id;
-    return `<g transform="translate(${x} ${y})" ${accessibility('nodes', node, interactive)}>
+    return layer('nodes', node, `<g transform="translate(${x} ${y})" ${accessibility('nodes', node, interactive)}>
       <path class="selection-ring" d="M-50 0 0-27 50 0 0 27Z" fill="none" stroke-width="2" opacity="${ring ? 1 : 0}"/>
       <path class="hover-shape" d="M-50 0 0-27 50 0 0 27Z" fill="none" stroke-width="2" opacity="0"/>
       ${tile(node, icons.get(node.type), illustrations?.has(node.type))}
       ${labels ? `<rect x="${-width / 2}" y="30" width="${width}" height="${height}" rx="6" fill="#fff" stroke="#dedee2"/>
       <text x="0" y="45" text-anchor="middle" fill="#24242b" font-size="14">${esc(label)}</text>
-      ${rows.map((row, index) => `<text x="0" y="${59 + index * 14}" text-anchor="middle" fill="#53545c" font-size="11">${esc(row)}</text>`).join('')}` : ''}
-    </g>`;
+      ${rows.map(subtitleLine).join('')}` : ''}
+    </g>`);
   });
   const notes = model.notes.map((note) => {
     const { x, y } = project(note.x, note.y);
     const rows = note.label.match(/.{1,27}(?:\s|$)|.{1,27}/g) || ['Note'];
     const width = Math.max(75, Math.max(...rows.map((row) => textWidth(row, family, 13))) + 18);
-    return `<g transform="translate(${x} ${y})" ${accessibility('notes', note, interactive)}>
+    return layer('notes', note, `<g transform="translate(${x} ${y})" ${accessibility('notes', note, interactive)}>
       <rect x="-6" y="-24" width="${width}" height="${rows.length * 15 + 13}" rx="6" fill="${shade(note.color, .86)}" stroke="${color(note.color)}" stroke-width="${picked(note) ? 2 : 1}"/>
       ${rows.map((row, index) => `<text x="3" y="${-7 + index * 15}" font-size="13" fill="#513b41">${esc(row.trim())}</text>`).join('')}
-    </g>`;
+    </g>`);
   });
-  return [...groups, ...paths, ...shapes, ...notes].join('');
+  return [...groups, ...paths, ...shapes, ...notes, foreground].join('');
 }
 
 export function bounds(model, captions = captionsFor(model)) {
@@ -280,9 +294,10 @@ export function bounds(model, captions = captionsFor(model)) {
     points.push([x - 10, y - 26], [x + 181, y + 60]);
   }
   for (const edge of model.edges) {
-    for (const tile of edge.waypoints || []) {
+    for (const tile of [edge.from, ...(edge.waypoints || []), edge.to]) {
+      if (typeof tile === 'string') continue;
       const { x, y } = project(tile.x, tile.y);
-      points.push([x - 20, y - 20], [x + 20, y + 20]);
+      points.push([x - 30, y - 33], [x + 30, y + 27]);
     }
   }
   if (!points.length) return { x: -235, y: -140, width: 470, height: 280 };
