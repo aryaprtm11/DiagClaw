@@ -15,6 +15,10 @@ const emptyView = {
 const cursorColors = ['#ab3035', '#1467be', '#108151', '#883fb0', '#b9550a', '#087e8e', '#c32b78', '#627311'];
 const peerColor = (index) => cursorColors[index] ?? `hsl(${(index * 137.508) % 360} 72% 36%)`;
 
+import { deviceFields, statuses, ports } from './core.mjs';
+import ThemeButton from './ThemeButton.jsx';
+import { Presentation, History, TableProperties, Lock, LockOpen, MessageCircle, FolderOpen, ArrowLeft, ScanEye } from 'lucide-react';
+
 function initials(name) {
   const words = name.trim().split(/\s+/);
   if (words.length === 1) return Array.from(words[0]).slice(0, 2).join('').toUpperCase();
@@ -42,6 +46,7 @@ function Participants({ view }) {
     <ul>{participants.map(({ userId, name, colorIndex, role }) => <li key={userId}>
       <span className="collaboration-person" aria-hidden="true" style={{ backgroundColor: peerColor(colorIndex) }}>{initials(name)}</span>
       <span className="participant-name">{name}{userId === view.self.userId && ' (you)'}</span>
+      {userId !== view.self.userId && <button className="icon-button" data-follow={userId} title={'Follow '+name} aria-label={'Follow '+name}><ScanEye size={16}/></button>}
       {view.self.role === 'owner' && role !== 'owner'
         ? <select aria-label={`Access for ${name}`} value={role} disabled={Boolean(busy)} onChange={(event) => update(userId, event.target.value)}>
           <option value="view">View</option><option value="edit">Edit</option>
@@ -93,7 +98,7 @@ function FileControls({ view, onSignOut, signingOut }) {
   return <>
     <header className="topbar" aria-label="Diagram">
       <div className="document-control board-dock">
-        <a className="brand-mark" href="/" aria-label="DiagClaw home" data-tooltip="Back to workspace"><img src="/logo.jpg" alt="" /></a>
+        <a className="brand-mark" href="/" aria-label="DiagClaw home" data-tooltip="Back to workspace"><img src="/logo.jpeg" alt="" /></a>
         <button className="document-title" id="diagram-title" data-action="rename" data-tooltip="Rename diagram">{view.title}</button>
         <button className="icon-button" id="board-menu-toggle" popoverTarget="board-menu" data-tooltip="Diagram actions" aria-label="Diagram actions"><Icon name="chevron-down" /></button>
       </div>
@@ -116,6 +121,10 @@ function FileControls({ view, onSignOut, signingOut }) {
         ['browse-layers', 'layers', 'Layers'], ['cloud', 'cloud', 'Server storage'],
         ['help', 'help', 'Keyboard shortcuts']].filter(([action]) => !view.shared || action !== 'cloud').map(([action, icon, label]) => <button key={action}
           className="board-menu-item" data-action={action}><Icon name={icon} />{label}</button>)}
+      <button className="board-menu-item" data-action="inventory"><TableProperties/>Device inventory</button>
+      <button className="board-menu-item" data-action="timeline"><History/>History &amp; activity</button>
+      <button className="board-menu-item" data-action="present"><Presentation/>Present</button>
+      <ThemeButton menu />
       <button className="board-menu-item" disabled={signingOut} onClick={onSignOut}><Icon name="sign-out" /> Sign out</button>
     </div>
   </>;
@@ -153,10 +162,10 @@ function Library({ view }) {
       <div id="layer-list">{view.groups.length ? view.groups.map(({ kind, name, open, rows }) => (
         <details className="layer-group" data-layer-section={kind} key={kind} open={open}>
           <summary><Icon name="chevron-right" size={12} /><span>{name}</span><small>{rows.length}</small></summary>
-          {rows.map(({ id, label, icon }) => {
-            const active = view.selected?.id === id && view.selected?.kind === kind;
+          {rows.map(({ id, label, icon, locked }) => {
+            const active = view.selectedIds?.has(id);
             return <button key={id} className={'layer-row' + (active ? ' active' : '')} data-layer-id={id}
-              data-layer-kind={kind} aria-pressed={active} title={label}><Icon name={icon} size={15} /><span>{label}</span></button>;
+              data-layer-kind={kind} aria-pressed={active} title={label}><Icon name={icon} size={15} /><span>{label}</span>{locked && <Lock size={12} aria-label="Locked"/>}</button>;
           })}
         </details>
       )) : <p className="palette-empty">Layers appear as you add items.</p>}</div>
@@ -189,8 +198,16 @@ function Properties({ panel, open }) {
     <header className="inspector-header"><Icon name="sliders" /><h2>Properties</h2>
       <button className="icon-button" data-action="close-inspector" data-tooltip="Close properties" aria-label="Close properties"><Icon name="close" /></button>
     </header>
-    {diagram && <fieldset className="property-fields" disabled={panel.readOnly}>
-      <PropertiesFields key={revision} {...{ kind, item, diagram, title, symbol, shared }} readOnly={panel.readOnly} />
+    {item && <div className="layer-tools">
+      {!panel.readOnly && <button data-action="lock" data-tooltip={item.locked ? 'Unlock selected layers' : 'Lock selected layers'}>
+        {item.locked ? <Lock size={14}/> : <LockOpen size={14}/>}{item.locked ? 'Unlock' : 'Lock'}</button>}
+      {kind==='nodes' && <><button data-action="inside" data-tooltip="Open nested diagram"><FolderOpen size={14}/>Inside</button>
+        <button data-action="comments" aria-label="Comments" data-tooltip="Component comments"><MessageCircle size={15}/></button></>}
+    </div>}
+    {panel?.count>1 && <p className="selection-count">{panel.count} selected · Shift-click to toggle</p>}
+    {panel?.conflict && <p className="selection-count warning">Duplicate IP on this network</p>}
+    {diagram && <fieldset className="property-fields" disabled={panel.readOnly || item?.locked}>
+      <PropertiesFields key={revision} {...{ kind, item, diagram, title, symbol, shared }} readOnly={panel.readOnly || item?.locked} />
     </fieldset>}
   </aside>;
 }
@@ -228,11 +245,20 @@ function PropertiesFields({ kind, item, diagram, title, symbol, shared, readOnly
         <label className="field">Line style<select data-field="style" defaultValue={item.style || 'SOLID'}>
           <option value="SOLID">Solid</option><option value="DOTTED">Dotted</option><option value="DASHED">Dashed</option>
         </select></label><Toggle label="Show arrow" name="arrow" value={item.arrow} icon="arrow" />
+        {item.arrow && <Toggle label="Arrow at both ends" name="both" value={item.both} icon="arrow" />}
+        <Toggle label="Animate traffic" name="traffic" value={item.traffic} icon="connection" />
         <label className="arrow-size">
           <span>Arrow size</span><output>{arrowSize(item.arrowSize)}%</output>
           <input type="range" aria-label="Arrow size" data-field="arrowSize" min={MIN_ARROW_SIZE} max={MAX_ARROW_SIZE}
             step="5" defaultValue={arrowSize(item.arrowSize)} disabled={!item.arrow || !diagram.arrows} />
         </label>
+        <label className="arrow-size"><span>Line thickness</span><output>{item.thickness || 2.3} px</output>
+          <input aria-label="Line thickness" type="range" min="1" max="10" step=".1" defaultValue={item.thickness || 2.3} data-field="thickness"/></label>
+        <div className="field-row">{['from','to'].map((end,i)=><label key={end} className="field">{i?'End':'Start'} port
+          <select data-field={end+'Port'} disabled={typeof item[end]!=='string'} defaultValue={item[end+'Port'] || 'auto'}>
+            {ports.map(p=><option key={p} value={p}>{p}</option>)}</select></label>)}</div>
+        <Field label="Start label" name="startLabel" value={item.startLabel || ''} max={60}/>
+        <Field label="End label" name="endLabel" value={item.endLabel || ''} max={60}/>
         {!diagram.arrows && <p className="route-help">Enable Connector arrows in Canvas settings to show arrows.</p>}
         {!readOnly && <div className="route-controls">
           <p className="route-help">Drag an end to a component or empty space. Drag a smaller circle to bend the line.</p>
@@ -241,6 +267,14 @@ function PropertiesFields({ kind, item, diagram, title, symbol, shared, readOnly
         </div>}
       </>}
     </section>
+    {kind === 'nodes' && <details className="panel-section device-fields" open>
+      <summary>Infrastructure</summary>
+      {Object.entries(deviceFields).map(([key,label])=>key==='status' ?
+        <label className="field" key={key}>Manual status<select data-field={key} defaultValue={item.status || 'Unknown'}>
+          {statuses.map(s=><option key={s}>{s}</option>)}</select></label> :
+        <Field key={key} name={key} label={label} value={item[key] || ''} max={100}/>)}
+      <small>Use the exact Prometheus instance label, including the port.</small>
+    </details>}
     {kind !== 'edges' && <section className="panel-section"><h3>Position &amp; size</h3><div className="field-row">
       <Field label="Grid X" name="x" value={item.x} type="number" /><Field label="Grid Y" name="y" value={item.y} type="number" />
       {kind === 'nodes' && <Field label="Image size (%)" name="scale" value={Math.round(componentScale(item.scale) * 100)}
@@ -268,8 +302,14 @@ function Board({ view }) {
         <circle r="4" fill="var(--accent)" stroke="#fff" strokeWidth="1.5" />
       </g>
       <g id="laser-trails" aria-hidden="true" pointerEvents="none" />
-      <PeerCursors peers={view.peers} scale={view.cursorScale} />
+      <g id="selection-guides" pointerEvents="none"/>
+      <PeerCursors peers={view.peers?.filter(p=>(p.view?.parent || '')===(view.parentId || ''))} scale={view.cursorScale} />
     </svg>
+    {(view.parentId || view.following) && <div className="scene-nav board-dock">
+      {view.parentId && <button data-action="outside"><ArrowLeft size={15}/>{view.parentName}</button>}
+      {view.following && <button data-action="unfollow">Following {view.following} · Stop</button>}
+    </div>}
+    <button className="end-show" data-action="end-present">Exit presentation</button>
     <div className="workspace-toolbar board-dock" role="group" aria-label="Diagram tools">
       {tool('select', 'cursor', 'Select', 'Select (V)')}{tool('hand', 'hand', 'Pan', 'Pan (H, Space or right-drag)')}<i />
       {view.readOnly ? <><ToolButton action="browse-layers" icon="layers" label="Layers" /><span className="view-only">View only</span></> : <>
@@ -310,13 +350,13 @@ function Board({ view }) {
   </main>;
 }
 
-export default function Editor({ onSignOut, signingOut }) {
+export default function Editor({ account, onSignOut, signingOut }) {
   const [view, setView] = useState(emptyView);
   useEffect(() => {
     let dispose;
     let stopped = false;
     queueMicrotask(() => {
-      if (!stopped) dispose = mountEditor((patch) => flushSync(() => setView((state) => ({ ...state, ...patch }))));
+      if (!stopped) dispose = mountEditor((patch) => flushSync(() => setView((state) => ({ ...state, ...patch }))), account);
     });
     return () => { stopped = true; dispose?.(); };
   }, []);

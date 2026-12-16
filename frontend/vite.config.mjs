@@ -8,7 +8,7 @@ const fonts = readdirSync(new URL('./public/assets/fonts/', import.meta.url))
   .map((filename) => '/assets/fonts/' + filename);
 
 const shell = [
-  '/', '/editor', '/login', '/register', '/DiagClaw.ico', '/logo.jpg', '/manifest.webmanifest',
+  '/', '/editor', '/login', '/register', '/DiagClaw.ico', '/logo.jpeg', '/manifest.webmanifest',
   '/assets/cursors/laser.svg',
   ...fonts, ...PALETTE.map(({ id }) => componentAsset(id))
 ];

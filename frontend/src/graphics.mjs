@@ -1,6 +1,6 @@
 import { color, componentAsset, componentScale, esc, project, unproject } from './core.mjs';
 import { blocksOf } from './rich-text.mjs';
-import { arrowPath, connectorRoute } from './connectors.mjs';
+import { arrowPath, connectorRoute, lineJumps, atFraction } from './connectors.mjs';
 
 export function boardFont(model) {
   const name = model.font === 'Poppins' ? 'Poppins' : 'Forum';
@@ -202,12 +202,12 @@ export function artwork(model, options = {}) {
   const { family } = boardFont(model);
   const { selected, interactive, source, illustrations, labels = true } = options;
   const captions = options.captions ?? (labels ? captionsFor(model) : null);
-  const picked = (item) => selected?.id === item.id;
+  const picked = (item) => selected?.id === item.id || options.selection?.has(item.id);
   // Lift a selection locally without changing document order or exported layers.
   let foreground = '';
   function layer(kind, item, markup) {
     if (!interactive || !picked(item)) return markup;
-    foreground = kind === 'groups' ? `<g data-kind="groups" data-id="${item.id}">${markup}</g>` : markup;
+    foreground += kind === 'groups' ? `<g data-kind="groups" data-id="${item.id}">${markup}</g>` : markup;
     return '';
   }
   const nodes = new Map(model.nodes.map((node) => [node.id, node]));
@@ -224,20 +224,29 @@ export function artwork(model, options = {}) {
       ${labels && group.label ? layer('groups', group, `<text class="group-label" transform="translate(${caption.start} ${caption.baseline}) rotate(${edgeAngle * 180 / Math.PI})" fill="#17191f" font-weight="700" font-size="${caption.size}">${esc(group.label)}</text>`) : ''}
     </g>`;
   });
+  const bridge = lineJumps();
   const paths = model.edges.map((edge) => {
     const route = connectorRoute(edge, nodes);
     if (!route) return '';
     const { points, angle } = route;
     const end = points.at(-1);
-    const middle = points.length === 2 ? [(points[0][0] + end[0]) / 2, (points[0][1] + end[1]) / 2] : points[Math.floor(points.length / 2)];
+    const path = bridge(points);
+    const width = (edge.thickness || 2.3) + (picked(edge) ? 1.3 : 0);
+    const reverse = Math.atan2(points[0][1]-points[1][1], points[0][0]-points[1][0])*180/Math.PI;
     const c = color(edge.color);
     const line = poly(points);
     return layer('edges', edge, `<g ${accessibility('edges', edge, interactive)}>
       ${interactive ? `<polyline points="${line}" fill="none" stroke="transparent" stroke-width="17"/>` : ''}
-      <polyline points="${line}" fill="none" stroke="#fffaf6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-      <polyline points="${line}" fill="none" stroke="${c}" stroke-width="${picked(edge) ? 3.6 : 2.3}" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${edge.style === 'DOTTED' ? '1 5' : edge.style === 'DASHED' ? '8 5' : 'none'}" pointer-events="none"/>
+      <path d="${path}" fill="none" stroke="#fffaf6" stroke-width="${width+3}" stroke-linejoin="round" pointer-events="none"/>
+      <path d="${path}" fill="none" stroke="${c}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${edge.style === 'DOTTED' ? '1 5' : edge.style === 'DASHED' ? '8 5' : 'none'}" pointer-events="none"/>
+      ${edge.traffic ? `<path class="traffic" d="${path}" fill="none" stroke="white" stroke-width="${width*.7}" stroke-dasharray="5 18" pointer-events="none"/>` : ''}
+      ${edge.arrow && edge.both && model.arrows ? `<path class="connector-arrow" d="${arrowPath(edge.arrowSize)}" transform="translate(${points[0]}) rotate(${reverse})" fill="${c}"/>` : ''}
       ${edge.arrow && model.arrows ? `<path class="connector-arrow" d="${arrowPath(edge.arrowSize)}" transform="translate(${end[0]} ${end[1]}) rotate(${angle})" fill="${c}"/>` : ''}
-      ${labels && edge.label ? `<text x="${middle[0]}" y="${middle[1] - 8}" text-anchor="middle" fill="${shade(c, -.35)}" font-size="13" paint-order="stroke" stroke="#fffaf6" stroke-width="4">${esc(edge.label)}</text>` : ''}
+      ${labels ? [edge.startLabel,edge.label,edge.endLabel].map((text,index) => {
+        if (!text) return '';
+        const [x,y] = atFraction(points,[.15,.5,.85][index]);
+        return `<text x="${x}" y="${y-8}" text-anchor="middle" fill="${shade(c,-.35)}" font-size="13" paint-order="stroke" stroke="#fffaf6" stroke-width="4">${esc(text)}</text>`;
+      }).join('') : ''}
     </g>`);
   });
   const shapes = model.nodes.slice().sort((a, b) => a.x + a.y - b.x - b.y).map((node) => {
@@ -248,6 +257,7 @@ export function artwork(model, options = {}) {
       <path class="selection-ring" d="M-50 0 0-27 50 0 0 27Z" fill="none" stroke-width="2" opacity="${ring ? 1 : 0}"/>
       <path class="hover-shape" d="M-50 0 0-27 50 0 0 27Z" fill="none" stroke-width="2" opacity="0"/>
       ${tile(node, icons.get(node.type), illustrations?.has(node.type))}
+      ${node.conflict || (node.status && node.status !== 'Unknown') ? `<circle cx="32" cy="-20" r="6" stroke="white" stroke-width="2" fill="${node.conflict ? '#ef8b11' : node.status === 'Online' ? '#119368' : node.status === 'Offline' ? '#d33b40' : '#5974b0'}"><title>${node.conflict ? 'Duplicate IP' : esc(node.status)}</title></circle>` : ''}
       ${labels ? `<rect x="${-width / 2}" y="30" width="${width}" height="${height}" rx="6" fill="#fff" stroke="#dedee2"/>
       <text x="0" y="45" text-anchor="middle" fill="#24242b" font-size="14">${esc(label)}</text>
       ${rows.map(subtitleLine).join('')}` : ''}

@@ -85,6 +85,8 @@ export async function openAccountWorkspace(accountID) {
 }
 
 export const local = {
+  setting: key => transaction(['settings'], 'readonly', job => job.objectStore('settings').get(key)),
+  setSetting: (key, value) => transaction(['settings'], 'readwrite', job => job.objectStore('settings').put(value, key)),
   seed: (example) => transaction(['diagrams', 'settings'], 'readwrite', (job) => {
     const settings = job.objectStore('settings');
     const diagrams = job.objectStore('diagrams');
@@ -103,6 +105,22 @@ export const local = {
   get: (id) => transaction(['diagrams'], 'readonly', (job) => job.objectStore('diagrams').get(id)),
   active: () => transaction(['settings'], 'readonly', (job) => job.objectStore('settings').get('active')),
   select: (id) => transaction(['settings'], 'readwrite', (job) => job.objectStore('settings').put(id, 'active')),
+  checkpoint: (board, author, summary) => transaction(['settings'], 'readwrite', job => {
+    const store = job.objectStore('settings');
+    const key = 'history-' + board.id;
+    const request = store.get(key);
+    request.onsuccess = () => {
+      const entry = { at: new Date().toISOString(), author, summary, board, available: true,
+        revision: crypto.randomUUID(), size: new Blob([JSON.stringify(board)]).size };
+      let bytes = 0;
+      const list = [entry, ...(request.result || [])].slice(0,150);
+      for (const [index,item] of list.entries()) {
+        bytes += item.size;
+        if (index >= 30 || bytes > 8*1024*1024) { delete item.board; item.available = false; }
+      }
+      store.put(list,key);
+    };
+  }),
   put: (models, activeId) => transaction(['diagrams', 'settings'], 'readwrite', (job) => {
     for (const model of models) job.objectStore('diagrams').put(model);
     if (activeId) job.objectStore('settings').put(activeId, 'active');
@@ -117,6 +135,7 @@ export const local = {
   }),
   remove: (id, activeId) => transaction(['diagrams', 'settings'], 'readwrite', (job) => {
     job.objectStore('diagrams').delete(id);
+    job.objectStore('settings').delete('history-' + id);
     const settings = job.objectStore('settings');
     const current = settings.get('active');
     current.onsuccess = () => {

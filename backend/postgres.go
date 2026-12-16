@@ -184,25 +184,25 @@ func insertPostgresRoom(ctx context.Context, db queryExecutor, value roomRecord,
 		return err
 	}
 	query := `
-		INSERT INTO diagclaw_rooms (id, owner_id, invite_hash, members, board, revision, updated_at, clients)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO diagclaw_rooms (id, owner_id, invite_hash, members, board, revision, updated_at, clients, extras)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`
 	if importRoom {
 		query += " ON CONFLICT (id) DO NOTHING"
 	}
-	_, err = db.ExecContext(ctx, query, value.ID, value.Owner, value.InviteHash, value.Members, value.Board, value.Revision, updatedAt, value.Clients)
+	_, err = db.ExecContext(ctx, query, value.ID, value.Owner, value.InviteHash, value.Members, value.Board, value.Revision, updatedAt, value.Clients, value.Extras)
 	return err
 }
 
 func (p *postgresStore) readRoom(ctx context.Context, id string) (roomRecord, int64, error) {
 	var value roomRecord
 	var generation int64
-	var members, clients []byte
+	var members, clients, extras []byte
 	var updatedAt time.Time
 	err := p.QueryRowContext(ctx, `
-		SELECT id, owner_id, invite_hash, members, board, revision, updated_at, clients, generation
+		SELECT id, owner_id, invite_hash, members, board, revision, updated_at, clients, extras, generation
 		FROM diagclaw_rooms WHERE id = $1
-	`, id).Scan(&value.ID, &value.Owner, &value.InviteHash, &members, &value.Board, &value.Revision, &updatedAt, &clients, &generation)
+	`, id).Scan(&value.ID, &value.Owner, &value.InviteHash, &members, &value.Board, &value.Revision, &updatedAt, &clients, &extras, &generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, 0, problem(http.StatusNotFound, "Shared board not found.")
 	}
@@ -210,6 +210,9 @@ func (p *postgresStore) readRoom(ctx context.Context, id string) (roomRecord, in
 		return value, 0, err
 	}
 	if err := json.Unmarshal(members, &value.Members); err != nil {
+		return value, 0, err
+	}
+	if err := json.Unmarshal(extras, &value.Extras); err != nil {
 		return value, 0, err
 	}
 	if err := json.Unmarshal(clients, &value.Clients); err != nil {
@@ -226,9 +229,9 @@ func (p *postgresStore) writeRoom(ctx context.Context, value roomRecord, generat
 	}
 	return changed(p.ExecContext(ctx, `
 		UPDATE diagclaw_rooms
-		SET invite_hash = $2, members = $3, board = $4, revision = $5, updated_at = $6, clients = $7, generation = generation + 1
+		SET invite_hash = $2, members = $3, board = $4, revision = $5, updated_at = $6, clients = $7, extras = $9, generation = generation + 1
 		WHERE id = $1 AND generation = $8
-	`, value.ID, value.InviteHash, value.Members, value.Board, value.Revision, updatedAt, value.Clients, generation))
+	`, value.ID, value.InviteHash, value.Members, value.Board, value.Revision, updatedAt, value.Clients, generation, value.Extras))
 }
 
 func (p *postgresStore) listRooms(ctx context.Context, user string) ([]roomSummary, error) {

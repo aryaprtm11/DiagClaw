@@ -18,6 +18,8 @@ async function request(path, body, signal) {
   return result;
 }
 
+export const roomTool = (id, tool, body, signal) => request(roomPath(id) + '/' + tool, body, signal);
+export const monitorDevices = (instances, signal) => request('/api/monitor', { instances }, signal);
 export const listSharedBoards = () => request(route);
 export const sharedEditor = (id) => '/editor?room=' + encodeURIComponent(id);
 export const changeAccess = (id, userId, role) => request(roomPath(id) + '/access', { userId, role });
@@ -47,7 +49,7 @@ export async function openSharedBoard(id, invite, signal) {
   return invite ? request(roomPath(id) + '/join', { invite }, signal) : request(roomPath(id), undefined, signal);
 }
 
-export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, onError, onAccess }) {
+export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, onError, onAccess, onComment }) {
   const path = roomPath(id);
   const clientId = makeId();
   const peers = new Map();
@@ -199,6 +201,7 @@ export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, 
       report();
       void sendChanges();
     });
+    source.addEventListener('comment', event => onComment?.(JSON.parse(event.data)));
     source.addEventListener('peer', (event) => {
       const { laser, ...peer } = JSON.parse(event.data);
       if (peer.clientId !== clientId) {

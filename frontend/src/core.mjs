@@ -60,6 +60,7 @@ export function blank(name = 'Untitled diagram') {
 export function createNode(kind, x, y) {
   const item = PALETTE.find((entry) => entry.id === kind);
   return {
+    ...layerFields({}), ...Object.fromEntries(Object.keys(deviceFields).map(key => [key, ''])), status: 'Unknown',
     id: makeId(), type: kind, x, y, scale: 1,
     label: item?.label || 'Custom component', subtitle: item?.family || 'Custom',
     color: item?.color || DEFAULT_NODE_COLOR, description: '', iconPlane: false
@@ -89,6 +90,18 @@ export function sample() {
   return model;
 }
 
+export const deviceFields = {
+  hostname: 'Hostname', ip: 'IP address', network: 'Network / VLAN', os: 'Operating system',
+  cpu: 'CPU', ram: 'RAM', storage: 'Storage', environment: 'Environment', location: 'Location',
+  status: 'Status', instance: 'Prometheus instance'
+};
+export const ports = ['auto', 'left', 'top', 'right', 'bottom'];
+export const statuses = ['Unknown', 'Online', 'Offline', 'Maintenance'];
+function layerFields(item) {
+  return { locked: item.locked === true, parentId: isId(item.parentId) ? item.parentId : '' };
+}
+const validPort = value => ports.includes(value) ? value : 'auto';
+
 export function normalize(input) {
   if (!input || input.format !== 'diagram-ic' || input.version !== 1 ||
       !isId(input.id) || typeof input.name !== 'string' ||
@@ -106,6 +119,9 @@ export function normalize(input) {
     .map(({ id, label, image, iconPlane }) => ({ id, label: trim(label, 45) || 'Custom icon', image, iconPlane: iconPlane === true }));
   const types = new Set([...PALETTE.map((item) => item.id), ...icons.map((item) => item.id)]);
   const nodes = bounded(input.nodes, 400).filter(distinct).map((node) => ({
+    ...layerFields(node),
+    ...Object.fromEntries(Object.keys(deviceFields).map(key => [key, trim(node[key], 100)])),
+    status: statuses.includes(node.status) ? node.status : 'Unknown',
     id: node.id, type: types.has(node.type) ? node.type : 'external',
     x: coordinate(node.x), y: coordinate(node.y), scale: componentScale(node.scale),
     label: trim(node.label, 60) || 'Component', subtitle: normalizeText(node.subtitle, MAX_SUBTITLE),
@@ -116,21 +132,38 @@ export function normalize(input) {
   const edges = bounded(input.edges, 900).filter((edge) => edge && edge.from !== edge.to &&
     !(isPoint(edge.from) && isPoint(edge.to) && edge.from.x === edge.to.x && edge.from.y === edge.to.y) &&
     validEnd(edge.from) && validEnd(edge.to) && distinct(edge)).map((edge) => ({
+    ...layerFields(edge),
+    fromPort: validPort(edge.fromPort), toPort: validPort(edge.toPort),
+    traffic: edge.traffic === true, both: edge.both === true,
+    startLabel: trim(edge.startLabel, 60), endLabel: trim(edge.endLabel, 60),
+    thickness: Number.isFinite(edge.thickness) ? Math.min(10, Math.max(1, edge.thickness)) : 2.3,
     id: edge.id, from: cleanEnd(edge.from), to: cleanEnd(edge.to), label: trim(edge.label, 60),
     color: color(edge.color, DEFAULT_EDGE_COLOR), arrow: edge.arrow !== false, arrowSize: arrowSize(edge.arrowSize),
     style: ['SOLID', 'DOTTED', 'DASHED'].includes(edge.style) ? edge.style : 'SOLID',
     waypoints: bounded(edge.waypoints, MAX_WAYPOINTS).filter(isPoint).map(cleanPoint)
   }));
   const groups = bounded(input.groups, 80).filter(distinct).map((group) => ({
+    ...layerFields(group),
     id: group.id, x: coordinate(group.x), y: coordinate(group.y),
     width: Math.max(1, Math.abs(coordinate(group.width))),
     height: Math.max(1, Math.abs(coordinate(group.height))),
     label: trim(group.label, 60), color: color(group.color, DEFAULT_GROUP_COLOR)
   }));
   const notes = bounded(input.notes, 100).filter(distinct).map((note) => ({
+    ...layerFields(note),
     id: note.id, x: coordinate(note.x), y: coordinate(note.y), label: trim(note.label, 110),
     color: color(note.color, '#d99a54')
   }));
+  const parents = new Map(nodes.map(node => [node.id, node]));
+  for (const item of [...nodes, ...notes, ...groups, ...edges]) {
+    const seen = new Set([item.id]);
+    let cursor = item;
+    while (cursor.parentId) {
+      if (seen.has(cursor.parentId) || !parents.has(cursor.parentId)) { item.parentId = ''; break; }
+      seen.add(cursor.parentId);
+      cursor = parents.get(cursor.parentId);
+    }
+  }
   return {
     format: 'diagram-ic', version: 1, id: input.id,
     name: trim(input.name, 80).trim() || 'Untitled diagram',

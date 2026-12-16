@@ -2,6 +2,38 @@
 
 DiagClaw adalah editor diagram isometrik untuk arsitektur aplikasi, infrastruktur, dan jaringan. Workspace menggunakan IndexedDB dan dapat dibuka kembali secara offline setelah aplikasi berhasil dimuat dan menyelesaikan cache awal.
 
+## Menggunakan board
+
+- Seret area kosong untuk memilih beberapa komponen, grup, dan catatan. Shift + klik menambah atau mengurangi pilihan. Ctrl/Cmd + A memilih seluruh layer di diagram aktif. Ctrl/Cmd + D menggandakan pilihan beserta sambungan internal. Pilih **Lock** di Properties untuk mencegah perubahan tidak sengaja. Editor lain bisa membuka kuncinya.
+- Seret grup untuk membawa komponen dan catatan yang titik pusatnya ada dalam grup saat mulai digeser. Garis bantu menyelaraskan posisi dan jarak pada sumbu isometrik. Tahan Alt untuk melewati panduan dan tetap mengikuti grid.
+- Klik dua kali komponen atau pilih **Inside** untuk membuka diagram di dalamnya. Gunakan tombol panah kembali untuk naik satu tingkat. Penghapusan komponen juga menghapus diagram di dalamnya setelah konfirmasi.
+- Ikon yang diunggah dari **Components** tersedia untuk akun yang sama di browser tersebut. Pustaka menyimpan 100 unggahan terakhir. Setiap board bisa menyematkan 32 ikon dengan batas dokumen 6 MB.
+- Klik connector untuk mengatur ketebalan, label awal/tengah/akhir, panah, animasi dan port. Seret titik ujung ke salah satu dari empat port komponen. Rute otomatis mencoba menghindari komponen di jalur, dan garis yang bersilangan diberi lengkungan. **Reset route** mengembalikan rute otomatis setelah titik belok diubah manual.
+- Menu di samping judul membuka **Device inventory**, **History & activity**, **Present** dan pilihan tema. Saat presentasi gunakan K untuk beralih antara laser dan pan, F untuk menyesuaikan tampilan dan Esc untuk keluar. Pilihan tema juga tersedia di beranda.
+- **Export** menyediakan Excel dan PDF untuk seluruh tingkat diagram. PNG dan SVG menampilkan diagram aktif. JSON menyimpan struktur board tanpa daftar anggota, komentar atau riwayat.
+
+## Kolaborasi dan pemulihan
+
+Pemilik dapat membuat atau mencabut tautan tamu melalui **Shared board**. Semua pemegang tautan dapat membaca dan menyalin seluruh data diagram, termasuk detail perangkat. Tamu tidak perlu login. Mereka tidak memperoleh akses edit, komentar, maupun riwayat. Tampilan tamu memeriksa pembaruan setiap 10 detik. Membuat tautan tamu baru membatalkan tautan tamu sebelumnya.
+
+Klik ikon mata di samping nama rekan untuk mengikuti tampilannya. Pilih **Stop** atau geser kanvas sendiri untuk berhenti. Komentar pada komponen tersedia di board bersama. Editor bisa menandai nama pengguna dengan @ untuk menampilkan pemberitahuan saat pengguna tersebut terhubung. Board menyimpan hingga 500 komentar terakhir.
+
+Riwayat menyimpan 150 entri aktivitas dan maksimal 30 versi sebelum perubahan dengan anggaran 8 MiB per board. **Preview** lalu **Restore this version** memulihkan semua tingkat diagram. Perubahan ini berlaku untuk seluruh anggota di board bersama. Riwayat lokal terikat akun dan browser, sedangkan riwayat kolaborasi disimpan di server. Saat masuk kembali, salinan lokal yang belum dikonfirmasi server bisa ditinjau lewat **History & activity**.
+
+## Monitoring opsional dengan Prometheus
+
+Konfigurasi variabel ini pada service aplikasi di Portainer lalu redeploy image baru. Biarkan kosong bila hanya memakai status manual.
+
+| Variabel | Nilai |
+| --- | --- |
+| `DIAGCLAW_PROMETHEUS_URL` | URL dasar Prometheus yang bisa diakses backend, misalnya `http://prometheus:9090` |
+| `DIAGCLAW_MONITOR_USERS` | Email akun tepercaya yang boleh membaca status, dipisah koma. Kosong menonaktifkan akses. |
+| `DIAGCLAW_PROMETHEUS_TOKEN` | Token bearer opsional untuk Prometheus. Simpan di server. |
+
+Pada **Properties → Infrastructure**, isi **Prometheus instance** sesuai label `instance`, misalnya `db01:9100`. Backend menjalankan [instant query Prometheus](https://prometheus.io/docs/prometheus/latest/querying/api/#instant-queries) `min by (instance) (up)` setiap kali editor meminta pembaruan, sekitar 30 detik sekali. Online berarti semua target dengan label itu berhasil di-scrape. Jika target tidak ditemukan atau Prometheus tidak tersedia, board memakai status manual. Pengguna yang diizinkan bisa meminta status label instance lain pada server tersebut. Gunakan sumber monitoring yang sesuai hak akses mereka.
+
+**Network / VLAN** membedakan jaringan dengan alamat IP yang sama. Bila kosong, pemeriksaan duplikat berlaku dalam satu tingkat diagram. Titik jingga menunjukkan konflik IP, hijau menunjukkan online, merah menunjukkan offline, dan biru menunjukkan pemeliharaan.
+
 ## Menjalankan aplikasi
 
 Proyek dibagi menjadi `frontend` untuk React dan Vite, serta `backend` untuk server HTTP dan penyimpanan diagram di Go. Gunakan Node.js 22.12 atau lebih baru dan Go 1.25 atau lebih baru.

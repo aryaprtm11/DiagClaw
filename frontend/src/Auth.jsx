@@ -34,7 +34,7 @@ export default function Auth({ mode, destination, onSuccess }) {
 
   return <main className="account-entry">
     <section className="account-panel" aria-labelledby="account-title">
-      <a className="account-brand" href="/" aria-label="DiagClaw home"><img src="/logo.jpg" alt="" /><span className="brand-wordmark">DiagClaw</span></a>
+      <a className="account-brand" href="/" aria-label="DiagClaw home"><img src="/logo.jpeg" alt="" /><span className="brand-wordmark">DiagClaw</span></a>
       <div className="account-inner">
         <h1 id="account-title">{register ? 'Create your account' : 'Sign in'}</h1>
         <p className="account-intro">{register ? 'Create a personal workspace for your diagrams.' : 'Open your workspace and pick up where you left off.'}</p>

@@ -4,6 +4,10 @@ import { authLink, getSession, safeDestination, sessionChanged, signOut } from '
 import { openAccountWorkspace } from './storage.mjs';
 import './style.css';
 
+import './workspace.css';
+try { document.documentElement.dataset.theme = localStorage.getItem('diagclaw-theme') === 'dark' ? 'dark' : 'light'; } catch { /* Default theme. */ }
+const guest = new URLSearchParams(location.search).get('guest');
+const Guest = lazy(() => import('./Guest.jsx'));
 const Home = lazy(() => import('./Home.jsx'));
 const Editor = lazy(() => import('./Editor.jsx'));
 const Auth = lazy(() => import('./Auth.jsx'));
@@ -79,7 +83,7 @@ function App() {
   </Suspense>;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+createRoot(document.getElementById('root')).render(isEditor && guest ? <Suspense fallback={<Loading />}><Guest id={guest} /></Suspense> : <App />);
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});

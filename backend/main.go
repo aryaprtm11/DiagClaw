@@ -69,6 +69,8 @@ func newHandler(store *storage, auth *authentication, frontend fs.FS) http.Handl
 			}
 			var err error
 			switch {
+			case r.URL.Path == "/api/monitor":
+				err = monitor(w, r, auth)
 			case strings.HasPrefix(r.URL.Path, "/api/auth/"):
 				err = auth.serve(w, r)
 			case r.URL.Path == collaborationPath || strings.HasPrefix(r.URL.Path, collaborationPath+"/"):

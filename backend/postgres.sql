@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS diagclaw_rooms (
     generation BIGINT NOT NULL DEFAULT 1
 );
 
+ALTER TABLE diagclaw_rooms ADD COLUMN IF NOT EXISTS extras JSONB NOT NULL DEFAULT '{}';
+
 CREATE INDEX IF NOT EXISTS diagclaw_rooms_members ON diagclaw_rooms USING GIN (members jsonb_path_ops);
 
 CREATE TABLE IF NOT EXISTS diagclaw_snapshots (

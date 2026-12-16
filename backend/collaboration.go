@@ -22,9 +22,10 @@ import (
 const collaborationPath = "/api/collab/rooms"
 
 type roomRecord struct {
-	ID         string `json:"id"`
-	Owner      string `json:"owner"`
-	InviteHash string `json:"inviteHash"`
+	Extras     roomExtras `json:"extras"`
+	ID         string     `json:"id"`
+	Owner      string     `json:"owner"`
+	InviteHash string     `json:"inviteHash"`
 	// A present key grants membership. Existing true entries retain edit access.
 	Members   map[string]bool   `json:"members"`
 	Board     json.RawMessage   `json:"board"`
@@ -53,9 +54,10 @@ type editBatch struct {
 }
 
 type cursor struct {
-	X       float64 `json:"x"`
-	Y       float64 `json:"y"`
-	Visible bool    `json:"visible"`
+	View    *viewport `json:"view,omitempty"`
+	X       float64   `json:"x"`
+	Y       float64   `json:"y"`
+	Visible bool      `json:"visible"`
 }
 
 type memberCursor struct {
@@ -221,6 +223,9 @@ func (r roomRecord) role(user string) string {
 }
 
 func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *authentication) error {
+	if strings.HasSuffix(r.URL.Path, "/guest") && r.Method == http.MethodPost {
+		return c.guest(w, r)
+	}
 	session, ok, err := auth.current(r)
 	if err != nil {
 		return err
@@ -270,6 +275,8 @@ func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *auth
 	}
 	if len(parts) == 2 {
 		switch {
+		case parts[1] == "guest-link" || parts[1] == "history" || parts[1] == "comments":
+			return c.roomTools(w, r, room, user, parts[1])
 		case parts[1] == "invite" && r.Method == http.MethodPost:
 			return c.invite(w, r.Context(), room, user.ID)
 		case parts[1] == "access" && r.Method == http.MethodPost:
@@ -277,7 +284,7 @@ func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *auth
 		case parts[1] == "events" && r.Method == http.MethodGet:
 			return streamRoom(w, r, room, user, auth)
 		case parts[1] == "changes" && r.Method == http.MethodPost:
-			return c.edit(w, r, room, user.ID)
+			return c.edit(w, r, room, user.ID, user.Name)
 		case parts[1] == "cursor" && r.Method == http.MethodPost:
 			return updateCursor(w, r, room, user.ID)
 		}
@@ -419,7 +426,7 @@ func (c *collaboration) setAccess(w http.ResponseWriter, r *http.Request, room *
 	return nil
 }
 
-func (c *collaboration) edit(w http.ResponseWriter, r *http.Request, room *liveRoom, user string) error {
+func (c *collaboration) edit(w http.ResponseWriter, r *http.Request, room *liveRoom, user, name string) error {
 	var input editBatch
 	if err := readRoomInput(w, r, &input, maxBodyBytes); err != nil {
 		return err
@@ -449,6 +456,7 @@ func (c *collaboration) edit(w http.ResponseWriter, r *http.Request, room *liveR
 	if err != nil || len(updated) > maxBodyBytes || !validDocument(rawBoardID(current.Board), updated) {
 		return problem(http.StatusUnprocessableEntity, "This edit could not be applied to the shared board.")
 	}
+	current.remember(name, input.Changes)
 	current.Board = updated
 	current.Revision++
 	current.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -489,6 +497,9 @@ func updateCursor(w http.ResponseWriter, r *http.Request, room *liveRoom, user s
 	}
 	if !diagramID.MatchString(input.ClientID) || !validPresencePoint(input.X, input.Y) || len(input.Laser) > 12 {
 		return problem(http.StatusUnprocessableEntity, "Invalid cursor position.")
+	}
+	if v := input.View; v != nil && (!validPresencePoint(v.X, v.Y) || v.Zoom < .12 || v.Zoom > 3 || (v.Parent != "" && !diagramID.MatchString(v.Parent))) {
+		return problem(422, "Invalid viewport.")
 	}
 	for _, point := range input.Laser {
 		if !diagramID.MatchString(point.ID) || !validPresencePoint(point.X, point.Y) {

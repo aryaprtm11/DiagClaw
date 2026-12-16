@@ -67,7 +67,11 @@ function modifiedLabel(value) {
   return 'Edited ' + new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(new Date(value));
 }
 
+import ThemeButton from './ThemeButton.jsx';
+import { sceneOf } from './scene.mjs';
+
 function Preview({ diagram }) {
+  diagram = sceneOf(diagram);
   const { x, y, width, height } = bounds(diagram);
   return <svg viewBox={`${x} ${y} ${width} ${height}`} aria-hidden="true"
     dangerouslySetInnerHTML={{ __html: artwork(diagram, { labels: false }) }} />;
@@ -257,7 +261,7 @@ export default function Home({ account, onSignOut, signingOut }) {
 
   return <div className="home-shell">
     <aside className="workspace-sidebar" aria-label="Workspace">
-      <a className="workspace-brand" href="/" aria-label="DiagClaw home"><img src="/logo.jpg" alt="" />
+      <a className="workspace-brand" href="/" aria-label="DiagClaw home"><img src="/logo.jpeg" alt="" />
         <span className="brand-wordmark">Diag<strong>Claw</strong></span></a>
       <nav className="workspace-nav" aria-label="Workspace navigation">
         {views.map(([id, label, icon]) => <a key={id} href={'#' + id} data-view={id}
@@ -272,6 +276,7 @@ export default function Home({ account, onSignOut, signingOut }) {
       <label className="workspace-search"><Icon name="search" />
         <input id="workspace-search" ref={searchRef} type="search" placeholder="Search diagrams…" aria-label="Search diagrams"
           value={search} onChange={(event) => { setSearch(event.target.value); setLimit(24); }} /><kbd>/</kbd></label>
+      <ThemeButton />
       <button className="home-button secondary-action" data-action="import" aria-label="Import JSON" title="Import JSON"
         onClick={() => inputRef.current.click()}><Icon name="upload" /><span>Import JSON</span></button>
       <button className="home-button primary-action" data-template="blank" disabled={busy}

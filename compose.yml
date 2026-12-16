@@ -9,6 +9,9 @@ services:
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgres://diagclaw@postgres:5432/diagclaw?sslmode=disable}"
       PGPASSWORD: "${DIAGCLAW_POSTGRES_PASSWORD:-diagclaw-local}"
+      DIAGCLAW_PROMETHEUS_URL: "${DIAGCLAW_PROMETHEUS_URL:-}"
+      DIAGCLAW_PROMETHEUS_TOKEN: "${DIAGCLAW_PROMETHEUS_TOKEN:-}"
+      DIAGCLAW_MONITOR_USERS: "${DIAGCLAW_MONITOR_USERS:-}"
       DIAGRAM_IC_TOKEN: "${DIAGRAM_IC_TOKEN:-}"
       DIAGRAM_IC_SECURE_COOKIES: "${DIAGRAM_IC_SECURE_COOKIES:-false}"
     depends_on:
