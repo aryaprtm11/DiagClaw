@@ -1,7 +1,7 @@
 import { normalize } from './core.mjs';
 
 const collections = ['icons', 'nodes', 'edges', 'groups', 'notes'];
-const properties = ['name', 'description', 'grid', 'arrows'];
+const properties = ['name', 'description', 'grid', 'arrows', 'font'];
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function fieldChanges(previous, current, keys) {

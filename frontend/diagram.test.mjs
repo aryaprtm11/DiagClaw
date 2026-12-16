@@ -137,3 +137,40 @@ test('the portable SVG embeds the board font and each component illustration onc
   assert.equal(svg.match(/<use href="#illustration-server"/g)?.length, 2);
   assert.doesNotMatch(svg, /\/assets\/components/);
 });
+
+test('board typography survives collaboration, undo, JSON and SVG export', () => {
+  const original = blank();
+  original.nodes.push(createNode('server', 0, 0));
+  assert.equal(normalize({ ...original, font: undefined }).font, 'Forum');
+  assert.equal(normalize({ ...original, font: 'unrecognized' }).font, 'Forum');
+  const edited = structuredClone(original);
+  edited.font = 'Poppins';
+  edited.nodes[0].subtitle = 'Server <A>\n\n192.168.1.2\n' + 'abcdefghij'.repeat(8);
+  const shared = applyBoardChanges(original, boardChanges(original, edited));
+  const [imported] = importDocuments(JSON.parse(JSON.stringify(shared)));
+  assert.equal(imported.font, 'Poppins');
+  assert.equal(imported.nodes[0].subtitle, edited.nodes[0].subtitle);
+  const svg = svgFile(imported, new Map(), 'data:font/ttf;base64,YQ==');
+  assert.match(svg, /font-family: 'Poppins'/);
+  assert.match(svg, /y="59"[^>]*>Server &lt;A&gt;<\/text>/);
+  assert.match(svg, /y="87"[^>]*>192\.168\.1\.2<\/text>/);
+  assert.doesNotMatch(svg, /…/);
+  assert.ok(bounds(imported).height > bounds(original).height + 56);
+  const restored = applyBoardChanges(shared, boardUndo(shared, boardChanges(edited, original, true)));
+  assert.equal(restored.font, 'Forum');
+  assert.equal(restored.nodes[0].subtitle, 'Compute');
+});
+
+test('group text follows the projected edge and fits outside component captions', () => {
+  const diagram = blank();
+  diagram.groups.push({ id: 'g', label: 'DCI - Cibitung', x: 0, y: 0, width: 2, height: 2, color: '#426196' });
+  const before = bounds(diagram);
+  const markup = artwork(diagram);
+  assert.match(markup, /class="group-label" transform="translate\(6 104\) rotate\(-27\.75/);
+  assert.match(markup, /fill-opacity="\.7"/);
+  assert.doesNotMatch(markup, /<rect/);
+  diagram.nodes.push({ ...createNode('server', 2, 2), subtitle: 'One\nTwo\nThree' });
+  const after = bounds(diagram);
+  assert.ok(after.y + after.height > before.y + before.height + 90);
+  assert.doesNotMatch(artwork(diagram, { labels: false }), /group-label/);
+});

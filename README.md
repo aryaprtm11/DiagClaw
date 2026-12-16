@@ -30,7 +30,9 @@ Untuk menjalankan aplikasi dengan PostgreSQL, ikuti [konfigurasi PostgreSQL](#po
 Draft dan favorit disimpan per akun di browser. Jika ada draft dari versi sebelum login, draft itu disalin ke akun pertama yang membuka workspace pada alamat dan profil browser yang sama. Salinan lama tetap tersedia di penyimpanan browser. Akun yang sudah pernah masuk di browser itu dapat membuka workspace offline selama sesi belum kedaluwarsa.
 
 - Buka **Components** dari toolbar atau tekan **/**. Klik atau tarik komponen ke kanvas. Pilih alat **Connect** dan klik komponen sumber lalu tujuan.
-- Gulir untuk menggeser kanvas. Tahan **Ctrl/Cmd** sambil menggulir untuk zoom, atau tahan **Space** sambil menyeret untuk menggeser.
+- Tahan tombol kanan mouse sambil menyeret untuk menggeser kanvas dengan alat apa pun. Gulir atau **Space + seret** juga bisa digunakan. Tahan **Ctrl/Cmd** sambil menggulir untuk zoom.
+- Klik area kosong lalu buka **Properties → Canvas → Board font** untuk memilih Forum atau Poppins. Font disimpan per diagram dan ikut dalam ekspor SVG dan PNG.
+- Pilih komponen lalu tekan **Enter** di kolom **Subtitle** untuk menambahkan baris. Arahkan mouse ke alat untuk melihat nama dan pintasannya.
 - Pakai **Note** dan **Group** untuk menambahkan keterangan dan mengelompokkan elemen. Pilih elemen di kanvas atau lewat **Layers** untuk mengeditnya di **Properties**. Ikon PNG, JPEG, WebP, dan SVG dapat ditambahkan lewat tombol **+** di **Components**.
 - **Import** membuat dokumen lokal baru dari JSON DiagClaw atau FossFLOW. File FossFLOW dengan beberapa view menghasilkan satu dokumen per view. Jenis ikon bawaan dipetakan ke komponen DiagClaw berdasarkan nama, dan model FossFLOW dengan rincian visual khusus bisa terlihat berbeda setelah diimpor.
 - **Export** menyediakan JSON yang bisa diedit kembali, SVG, dan PNG. Perubahan lokal disimpan otomatis saat setiap tindakan selesai.

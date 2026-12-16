@@ -1,6 +1,80 @@
 import { color, componentAsset, componentScale, esc, project, unproject } from './core.mjs';
 
-export const boardFontAsset = '/assets/fonts/Forum-Regular.ttf';
+export function boardFont(model) {
+  const name = model.font === 'Poppins' ? 'Poppins' : 'Forum';
+  const family = name === 'Poppins' ? 'Poppins, Arial, sans-serif' : 'Forum, Georgia, serif';
+  return { name, family, asset: `/assets/fonts/${name}-Regular.ttf` };
+}
+
+const metrics = globalThis.document?.createElement('canvas').getContext('2d');
+function textWidth(text, font, size, weight = 400) {
+  if (!metrics) return text.length * size * .6;
+  metrics.font = `${weight} ${size}px ${font}`;
+  return Math.ceil(metrics.measureText(text).width);
+}
+
+function subtitleRows(subtitle, font) {
+  if (!subtitle) return [];
+  const rows = [];
+  for (const paragraph of subtitle.split(/\r\n?|\n/)) {
+    let line = '';
+    for (const word of paragraph.split(/\s+/)) {
+      const next = line ? line + ' ' + word : word;
+      if (textWidth(next, font, 11) <= 180) {
+        line = next;
+        continue;
+      }
+      if (line) rows.push(line);
+      line = '';
+      for (const char of word) {
+        if (textWidth(line + char, font, 11) > 180) {
+          rows.push(line);
+          line = '';
+        }
+        line += char;
+      }
+    }
+    rows.push(line);
+  }
+  return rows;
+}
+
+function nodeCaption(node, font) {
+  const label = node.label.length > 23 ? node.label.slice(0, 22) + '…' : node.label;
+  const rows = subtitleRows(node.subtitle, font);
+  const width = Math.max(53, textWidth(label, font, 14), ...rows.map((row) => textWidth(row, font, 11))) + 20;
+  return { label, rows, width, height: 22 + rows.length * 14 };
+}
+
+// Follow the lower-right edge from the bottom corner towards decreasing grid Y.
+const edgeVector = project(0, -1);
+const edgeAngle = Math.atan2(edgeVector.y, edgeVector.x);
+function groupCaption(group, font, captions) {
+  const { x, y } = project(group.x + group.width, group.y + group.height);
+  const size = 20;
+  const width = textWidth(group.label, font, size, 700);
+  const start = x + 6;
+  const right = start + width * Math.cos(edgeAngle) + 6;
+  let baseline = y + size + 4;
+  // Leave room for component cards that extend past the edge of their group.
+  for (const [node, card] of captions) {
+    if (node.x < group.x || node.x > group.x + group.width ||
+        node.y < group.y || node.y > group.y + group.height) continue;
+    const center = project(node.x, node.y);
+    if (center.x + card.width / 2 < start || center.x - card.width / 2 > right) continue;
+    const overlapEnd = Math.min(right, center.x + card.width / 2);
+    const rise = (overlapEnd - start) * -Math.tan(edgeAngle);
+    baseline = Math.max(baseline, center.y + 30 + card.height + size + rise + 4);
+  }
+  return { start, baseline, size, right, top: baseline + width * Math.sin(edgeAngle) - size };
+}
+
+export function captionsFor(model) {
+  const { family } = boardFont(model);
+  const nodes = new Map(model.nodes.map((node) => [node, nodeCaption(node, family)]));
+  const groups = new Map(model.groups.map((group) => [group, groupCaption(group, family, nodes)]));
+  return { nodes, groups };
+}
 
 function shade(hex, amount) {
   const value = parseInt(color(hex).slice(1), 16);
@@ -12,7 +86,6 @@ function shade(hex, amount) {
 }
 const poly = (points) => points.map(([x, y]) => `${x},${y}`).join(' ');
 const groupCorners = { nw: [0, 0], ne: [1, 0], se: [1, 1], sw: [0, 1] };
-const labelWidth = (node) => Math.max(73, Math.min(190, Math.max(node.label.length * 7.1, node.subtitle.length * 6) + 20));
 const builtInFrame = { halfWidth: 41, top: -78, bottom: 4 };
 const uprightFrame = { halfWidth: 26, top: -62, bottom: -8 };
 const planeFrame = { halfWidth: 39, top: -23, bottom: 19 };
@@ -117,7 +190,9 @@ const accessibility = (kind, item, interactive) => interactive
   : '';
 
 export function artwork(model, options = {}) {
+  const { family } = boardFont(model);
   const { selected, interactive, source, illustrations, labels = true } = options;
+  const captions = options.captions ?? (labels ? captionsFor(model) : null);
   const picked = (item) => selected?.id === item.id;
   const nodes = new Map(model.nodes.map((node) => [node.id, node]));
   const icons = new Map(model.icons.map((item) => [item.id, item]));
@@ -126,11 +201,11 @@ export function artwork(model, options = {}) {
     const y = group.y;
     const points = [[x, y], [x + group.width, y], [x + group.width, y + group.height], [x, y + group.height]]
       .map(([gx, gy]) => Object.values(project(gx, gy)));
-    const label = project(x, y + group.height);
+    const caption = captions?.groups.get(group);
     const c = color(group.color);
     return `<g ${accessibility('groups', group, interactive)}>
-      <polygon points="${poly(points)}" fill="${c}" fill-opacity=".075" stroke="${c}" stroke-opacity="${picked(group) ? 1 : .57}" stroke-width="${picked(group) ? 2 : 1.2}" stroke-dasharray="5 5"/>
-      ${labels && group.label ? `<text x="${label.x + 4}" y="${label.y - 16}" text-anchor="middle" fill="${shade(c, -.37)}" font-size="11" letter-spacing=".8">${esc(group.label)}</text>` : ''}
+      <polygon points="${poly(points)}" fill="${c}" fill-opacity=".7" stroke="${picked(group) ? shade(c, -.4) : c}" stroke-width="${picked(group) ? 2.5 : 1}" stroke-linejoin="round"/>
+      ${labels && group.label ? `<text class="group-label" transform="translate(${caption.start} ${caption.baseline}) rotate(${edgeAngle * 180 / Math.PI})" fill="#17191f" font-weight="700" font-size="${caption.size}">${esc(group.label)}</text>` : ''}
     </g>`;
   });
   const paths = model.edges.map((edge) => {
@@ -153,23 +228,21 @@ export function artwork(model, options = {}) {
   });
   const shapes = model.nodes.slice().sort((a, b) => a.x + a.y - b.x - b.y).map((node) => {
     const { x, y } = project(node.x, node.y);
-    const width = labelWidth(node);
-    const label = node.label.length > 23 ? node.label.slice(0, 22) + '…' : node.label;
-    const subtitle = node.subtitle.length > 26 ? node.subtitle.slice(0, 25) + '…' : node.subtitle;
+    const { width, height, label, rows } = captions?.nodes.get(node) ?? {};
     const ring = picked(node) || source === node.id;
     return `<g transform="translate(${x} ${y})" ${accessibility('nodes', node, interactive)}>
       <path class="selection-ring" d="M-50 0 0-27 50 0 0 27Z" fill="none" stroke-width="2" opacity="${ring ? 1 : 0}"/>
       <path class="hover-shape" d="M-50 0 0-27 50 0 0 27Z" fill="none" stroke-width="2" opacity="0"/>
       ${tile(node, icons.get(node.type), illustrations?.has(node.type))}
-      ${labels ? `<rect x="${-width / 2}" y="30" width="${width}" height="${subtitle ? 33 : 22}" rx="6" fill="#fffdfa" stroke="#eadbd6"/>
-      <text x="0" y="44" text-anchor="middle" fill="#2e2422" font-size="14">${esc(label)}</text>
-      ${subtitle ? `<text x="0" y="57" text-anchor="middle" fill="#6d5d59" font-size="11">${esc(subtitle)}</text>` : ''}` : ''}
+      ${labels ? `<rect x="${-width / 2}" y="30" width="${width}" height="${height}" rx="6" fill="#fff" stroke="#dedee2"/>
+      <text x="0" y="45" text-anchor="middle" fill="#24242b" font-size="14">${esc(label)}</text>
+      ${rows.map((row, index) => `<text x="0" y="${59 + index * 14}" text-anchor="middle" fill="#53545c" font-size="11">${esc(row)}</text>`).join('')}` : ''}
     </g>`;
   });
   const notes = model.notes.map((note) => {
     const { x, y } = project(note.x, note.y);
     const rows = note.label.match(/.{1,27}(?:\s|$)|.{1,27}/g) || ['Note'];
-    const width = Math.max(75, Math.max(...rows.map((row) => row.length)) * 6 + 16);
+    const width = Math.max(75, Math.max(...rows.map((row) => textWidth(row, family, 13))) + 18);
     return `<g transform="translate(${x} ${y})" ${accessibility('notes', note, interactive)}>
       <rect x="-6" y="-24" width="${width}" height="${rows.length * 15 + 13}" rx="6" fill="${shade(note.color, .86)}" stroke="${color(note.color)}" stroke-width="${picked(note) ? 2 : 1}"/>
       ${rows.map((row, index) => `<text x="3" y="${-7 + index * 15}" font-size="13" fill="#513b41">${esc(row.trim())}</text>`).join('')}
@@ -178,18 +251,23 @@ export function artwork(model, options = {}) {
   return [...groups, ...paths, ...shapes, ...notes].join('');
 }
 
-export function bounds(model) {
+export function bounds(model, captions = captionsFor(model)) {
   const points = [];
   const customIcons = new Set(model.icons.map(({ id }) => id));
   for (const node of model.nodes) {
     const { x, y } = project(node.x, node.y);
     const frame = illustrationFrame(customIcons.has(node.type), node.iconPlane);
     const scale = componentScale(node.scale);
-    const halfWidth = Math.max(100, frame.halfWidth * scale);
+    const caption = captions.nodes.get(node);
+    const halfWidth = Math.max(100, frame.halfWidth * scale, caption.width / 2);
     const top = Math.min(-78, frame.bottom + (frame.top - frame.bottom) * scale);
-    points.push([x - halfWidth, y + top], [x + halfWidth, y + 67]);
+    points.push([x - halfWidth, y + top], [x + halfWidth, y + 30 + caption.height]);
   }
   for (const group of model.groups) {
+    if (group.label) {
+      const caption = captions.groups.get(group);
+      points.push([caption.start, caption.baseline + 6], [caption.right, caption.top]);
+    }
     for (const x of [group.x, group.x + group.width]) {
       for (const y of [group.y, group.y + group.height]) {
         const point = project(x, y);
@@ -214,12 +292,14 @@ export function bounds(model) {
 }
 
 export function svgFile(model, illustrations = new Map(), fontData = '') {
-  const box = bounds(model);
+  const captions = captionsFor(model);
+  const box = bounds(model, captions);
   const width = Math.ceil(box.width + 50);
   const height = Math.ceil(box.height + 50);
   const definitions = illustrationDefinitions(illustrations);
-  const font = fontData ? `<style>@font-face { font-family: 'Forum'; src: url('${esc(fontData)}') format('truetype'); }</style>` : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${box.x - 25} ${box.y - 25} ${width} ${height}" font-family="Forum, Georgia, serif">
-    <title>${esc(model.name)}</title><defs>${font}${definitions}</defs><rect x="${box.x - 25}" y="${box.y - 25}" width="${width}" height="${height}" fill="#faf7f3"/>${artwork(model, { illustrations })}
+  const { name, family } = boardFont(model);
+  const font = fontData ? `<style>@font-face { font-family: '${name}'; src: url('${esc(fontData)}') format('truetype'); }</style>` : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${box.x - 25} ${box.y - 25} ${width} ${height}" font-family="${family}">
+    <title>${esc(model.name)}</title><defs>${font}${definitions}</defs><rect x="${box.x - 25}" y="${box.y - 25}" width="${width}" height="${height}" fill="#fff"/>${artwork(model, { illustrations, captions })}
   </svg>`;
 }

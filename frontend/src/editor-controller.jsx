@@ -1,11 +1,52 @@
 import { blank, color, componentAsset, componentScale, createNode, DEFAULT_EDGE_COLOR, DEFAULT_GROUP_COLOR,
   importDocuments, makeId, MAX_BYTES, normalize, PALETTE, project, sample, unproject } from './core.mjs';
-import { artwork, boardFontAsset, bounds, illustrationDefinitions, resizeHandles, resizeItem, svgFile } from './graphics.mjs';
+import { artwork, boardFont, bounds, captionsFor, illustrationDefinitions, resizeHandles, resizeItem, svgFile } from './graphics.mjs';
 import { cloudRequest, local } from './storage.mjs';
 import { Icon } from './Icon.jsx';
 import { applyBoardChanges, boardChanges, boardUndo } from './board-changes.mjs';
 import { connectSharedBoard, createSharedBoard, openSharedBoard, ownInvite, refreshInvite, sharedEditor } from './collaboration.mjs';
 import { createLaserPointer } from './laser-pointer.mjs';
+
+function setupTooltips(studio, listen) {
+  const tooltip = studio.querySelector('#board-tooltip');
+  let anchor, timer;
+  function hide() {
+    clearTimeout(timer);
+    anchor?.removeAttribute('aria-describedby');
+    anchor = null;
+    tooltip.hidden = true;
+  }
+  function show(event) {
+    if (event.pointerType === 'touch' || event.buttons) return;
+    const button = event.target.closest('[data-tooltip]');
+    if (!button || button === anchor) return;
+    hide();
+    anchor = button;
+    button.setAttribute('aria-describedby', tooltip.id);
+    tooltip.textContent = button.dataset.tooltip;
+    timer = setTimeout(() => {
+      if (!button.getClientRects().length) return hide();
+      const rect = button.getBoundingClientRect();
+      tooltip.hidden = false;
+      const left = rect.left + (rect.width - tooltip.offsetWidth) / 2;
+      const above = rect.top - tooltip.offsetHeight - 9;
+      tooltip.style.left = Math.max(8, Math.min(left, innerWidth - tooltip.offsetWidth - 8)) + 'px';
+      tooltip.style.top = (rect.bottom + tooltip.offsetHeight + 17 < innerHeight ? rect.bottom + 9 : above) + 'px';
+    }, 280);
+  }
+  listen(studio, 'pointerover', show);
+  listen(studio, 'pointerout', (event) => {
+    if (anchor && !anchor.contains(event.relatedTarget)) hide();
+  });
+  listen(studio, 'focusin', (event) => { if (event.target.matches(':focus-visible')) show(event); });
+  listen(studio, 'focusout', hide);
+  listen(studio, 'pointerdown', hide);
+  listen(studio, 'keydown', hide);
+  listen(studio, 'scroll', hide, { capture: true });
+  listen(window, 'blur', hide);
+  listen(window, 'resize', hide);
+  return hide;
+}
 
 export function mountEditor(publishView) {
   const lifecycle = new AbortController();
@@ -14,6 +55,7 @@ export function mountEditor(publishView) {
   const listen = (target, event, listener, options) => target.addEventListener(event, listener, { ...options, signal });
 
   const $ = (query) => document.querySelector(query);
+  const hideTooltip = setupTooltips($('.studio'), listen);
   const canvas = $('#canvas');
   const scene = $('#scene');
   const handles = $('#resize-handles');
@@ -375,7 +417,9 @@ export function mountEditor(publishView) {
       const { kind, id, preview } = drag;
       display = { ...model, [kind]: model[kind].map((item) => item.id === id ? preview : item) };
     }
-    scene.innerHTML = artwork(display, { selected, interactive: true, source, illustrations });
+    scene.setAttribute('font-family', boardFont(display).family);
+    const captions = captionsFor(display);
+    scene.innerHTML = artwork(display, { selected, interactive: true, source, illustrations, captions });
     drawHandles();
     grid.style.display = model.grid ? '' : 'none';
     const showEmpty = (!roomID || roomReady) && !model.nodes.length && !model.groups.length && !model.notes.length && tool === 'select';
@@ -383,7 +427,7 @@ export function mountEditor(publishView) {
       empty = showEmpty;
       render({ empty });
     }
-    const box = bounds(display);
+    const box = bounds(display, captions);
     const map = $('#minimap > svg');
     map.setAttribute('viewBox', `${box.x - 15} ${box.y - 15} ${box.width + 30} ${box.height + 30}`);
     const points = new Map(display.nodes.map((node) => [node.id, project(node.x, node.y)]));
@@ -544,14 +588,15 @@ export function mountEditor(publishView) {
     if (tool === 'select') select(kind, id);
   }
 
+  listen(canvas, 'contextmenu', (event) => event.preventDefault());
   listen(canvas, 'pointerdown', (event) => {
-    if ((event.button !== 0 && event.button !== 1) || drag) return;
+    if (![0, 1, 2].includes(event.button) || drag) return;
     if (roomID && !roomReady) return;
     const item = event.target.closest('[data-kind]');
     const grip = event.button === 0 && activeTool() === 'select' && event.target.closest('[data-resize]');
     canvas.focus({ preventScroll: true });
-    if (event.button === 1) event.preventDefault();
-    const type = activeTool() === 'hand' || event.button === 1 ? 'pan' : ['group', 'laser'].includes(tool) ? tool : 'select';
+    if (event.button !== 0) event.preventDefault();
+    const type = activeTool() === 'hand' || event.button !== 0 ? 'pan' : ['group', 'laser'].includes(tool) ? tool : 'select';
     const start = canvasPoint(event);
     drag = { type, start, id: item?.dataset.id, kind: item?.dataset.kind, pointer: event.pointerId, moved: false };
     if (grip) {
@@ -685,6 +730,9 @@ export function mountEditor(publishView) {
   }
   listen(canvas, 'pointerup', (event) => finishPointer(event));
   listen(canvas, 'pointercancel', (event) => finishPointer(event, true));
+  listen(canvas, 'lostpointercapture', (event) => {
+    if (drag?.pointer === event.pointerId) finishPointer(event, true);
+  });
   listen(canvas, 'pointerleave', () => {
     guide.setAttribute('hidden', '');
     live?.cursor({ x: 0, y: 0, visible: false });
@@ -862,11 +910,12 @@ export function mountEditor(publishView) {
   async function portableSvg(diagram) {
     const usedTypes = [...new Set(diagram.nodes.map(({ type }) => type))].filter((type) => illustrations.has(type));
     const [font, embedded] = await Promise.all([
-      exportAsset(boardFontAsset, 'The board font could not be loaded for export.'),
+      exportAsset(boardFont(diagram).asset, 'The board font could not be loaded for export.'),
       Promise.all(usedTypes.map(async (type) => [
         type, await exportAsset(illustrations.get(type), 'The component illustrations could not be loaded for export.')
       ]))
     ]);
+    await document.fonts.load(`14px ${boardFont(diagram).name}`);
     return svgFile(diagram, new Map(embedded), font);
   }
 
@@ -1115,7 +1164,7 @@ export function mountEditor(publishView) {
     'close-dialog': () => dialog.close(),
     help: () => modal('Keyboard shortcuts', <>
       <p>Use these shortcuts while the canvas is active.</p>
-      <dl className="shortcuts">{[['Select', 'V'], ['Pan canvas', 'Scroll / Space + drag'], ['Zoom at pointer', 'Ctrl / Cmd + scroll'],
+      <dl className="shortcuts">{[['Select', 'V'], ['Pan canvas', 'Right-drag / Scroll / Space + drag'], ['Zoom at pointer', 'Ctrl / Cmd + scroll'],
         ['Hand tool', 'H'], ['Connect', 'C'], ['Add note', 'T'], ['Draw a group', 'G'], ['Laser pointer', 'K'],
         ['Fit diagram', 'F'], ['Find a component', '/'], ['Undo', 'Ctrl / Cmd + Z'], ['Redo', 'Ctrl / Cmd + Shift + Z'],
         ['Move selection', 'Arrow keys'], ['Duplicate selection', 'Ctrl / Cmd + D'], ['Delete selection', 'Delete'],
@@ -1243,6 +1292,7 @@ export function mountEditor(publishView) {
   });
 
   async function start() {
+    listen(document.fonts, 'loadingdone', () => draw());
     canvas.insertAdjacentHTML('afterbegin', `<defs><pattern id="iso-grid" width="76" height="40" patternUnits="userSpaceOnUse" color="#747474">
       <path d="M0 20 38 0 76 20 38 40Z" fill="none" stroke="currentColor" stroke-opacity=".19" stroke-width=".75"/>
       <circle cx="0" cy="20" r=".85" fill="currentColor" fill-opacity=".25"/>
@@ -1281,6 +1331,7 @@ export function mountEditor(publishView) {
   start();
   return () => {
     lifecycle.abort();
+    hideTooltip();
     laser.clear();
     live?.close();
     observer?.disconnect();

@@ -86,7 +86,7 @@ func TestSharedBoardEditsAndPresence(t *testing.T) {
 		responses <- edit(owner, "owner-tab", 1, map[string]string{"name": "Owner title"}, nil)
 	}()
 	go func() {
-		responses <- edit(guest, "guest-tab", 1, map[string]string{"description": "Guest notes"}, nil)
+		responses <- edit(guest, "guest-tab", 1, map[string]string{"description": "Guest notes", "font": "Poppins"}, nil)
 	}()
 	for range 2 {
 		if response := <-responses; response.Code != http.StatusOK {
@@ -107,7 +107,7 @@ func TestSharedBoardEditsAndPresence(t *testing.T) {
 	}
 	resize := request(handler, http.MethodPost, path+"/changes", "", map[string]any{
 		"clientId": "guest-tab", "sequence": 2, "changes": []map[string]any{{
-			"kind": "nodes", "id": "server", "action": "patch", "values": map[string]float64{"scale": 1.75},
+			"kind": "nodes", "id": "server", "action": "patch", "values": map[string]any{"scale": 1.75, "subtitle": "Web\nPrimary"},
 		}},
 	}, guest)
 	if resize.Code != http.StatusOK {
@@ -122,6 +122,7 @@ func TestSharedBoardEditsAndPresence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if bytes.Contains(data, []byte(access["invite"])) || !bytes.Contains(data, []byte("Guest notes")) || !bytes.Contains(data, []byte("Owner title")) ||
+		!bytes.Contains(data, []byte(`"font":"Poppins"`)) || !bytes.Contains(data, []byte(`"subtitle":"Web\nPrimary"`)) ||
 		!bytes.Contains(data, []byte(`"scale":1.75`)) || bytes.Contains(data, []byte("guest-laser")) {
 		t.Fatal("persisted room lost an edit, contains the raw invite, or contains temporary laser data")
 	}

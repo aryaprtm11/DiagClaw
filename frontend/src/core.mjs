@@ -1,7 +1,9 @@
 export const MAX_BYTES = 6 * 1024 * 1024;
 const DEFAULT_NODE_COLOR = '#b44c4e';
 export const DEFAULT_EDGE_COLOR = '#b85353';
-export const DEFAULT_GROUP_COLOR = '#b95b54';
+export const DEFAULT_GROUP_COLOR = '#426196';
+export const BOARD_FONTS = ['Forum', 'Poppins'];
+export const MAX_SUBTITLE = 500;
 export const MIN_COMPONENT_SCALE = .25;
 export const MAX_COMPONENT_SCALE = 4;
 export function componentScale(value) {
@@ -39,7 +41,7 @@ export function blank(name = 'Untitled diagram') {
   const now = new Date().toISOString();
   return {
     format: 'diagram-ic', version: 1, id: makeId(), name,
-    description: '', grid: true, arrows: true,
+    description: '', grid: true, arrows: true, font: BOARD_FONTS[0],
     icons: [], nodes: [], edges: [], notes: [], groups: [],
     createdAt: now, updatedAt: now
   };
@@ -58,8 +60,8 @@ export function sample() {
   const model = blank('Cloud architecture');
   model.description = 'Reference architecture for an event-driven cloud application.';
   const nodes = [
-    ['users', -4, 2, 'Users', 'Public internet'],
-    ['gateway', -1, 2, 'API Gateway', 'Entry point'],
+    ['users', -7.5, 2, 'Users', 'Public internet'],
+    ['gateway', -4.5, 2, 'API Gateway', 'Entry point'],
     ['server', 0, -1, 'Web Service', 'Application'],
     ['queue', 4, -2, 'Event Queue', 'Messaging'],
     ['database', 3, 3, 'Database', 'PostgreSQL'],
@@ -71,8 +73,8 @@ export function sample() {
     color: DEFAULT_EDGE_COLOR, label: '', arrow: true
   }));
   model.groups = [
-    { id: makeId(), x: -5.4, y: .8, width: 5.1, height: 2.7, label: 'PUBLIC EDGE', color: '#cb796e' },
-    { id: makeId(), x: -1.1, y: -2.9, width: 8.5, height: 7.2, label: 'PRIVATE CLOUD', color: DEFAULT_GROUP_COLOR }
+    { id: makeId(), x: -9, y: 0, width: 6.7, height: 4, label: 'PUBLIC EDGE', color: '#ac373b' },
+    { id: makeId(), x: -1.1, y: -3.5, width: 10.1, height: 8.5, label: 'PRIVATE CLOUD', color: DEFAULT_GROUP_COLOR }
   ];
   return model;
 }
@@ -96,7 +98,7 @@ export function normalize(input) {
   const nodes = bounded(input.nodes, 400).filter(distinct).map((node) => ({
     id: node.id, type: types.has(node.type) ? node.type : 'external',
     x: coordinate(node.x), y: coordinate(node.y), scale: componentScale(node.scale),
-    label: trim(node.label, 60) || 'Component', subtitle: trim(node.subtitle, 65),
+    label: trim(node.label, 60) || 'Component', subtitle: trim(node.subtitle, MAX_SUBTITLE),
     description: trim(node.description, 1000), color: color(node.color), iconPlane: node.iconPlane === true
   }));
   const nodeIds = new Set(nodes.map((node) => node.id));
@@ -122,6 +124,7 @@ export function normalize(input) {
     format: 'diagram-ic', version: 1, id: input.id,
     name: trim(input.name, 80).trim() || 'Untitled diagram',
     description: trim(input.description, 1000), grid: input.grid !== false,
+    font: BOARD_FONTS.includes(input.font) ? input.font : BOARD_FONTS[0],
     arrows: input.arrows !== false, icons, nodes, edges, groups, notes,
     createdAt: trim(input.createdAt, 30) || now, updatedAt: trim(input.updatedAt, 30) || now
   };

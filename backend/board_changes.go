@@ -19,7 +19,7 @@ type boardChange struct {
 type boardObject = map[string]json.RawMessage
 
 var boardFields = map[string]string{
-	"diagram": " name description grid arrows ",
+	"diagram": " name description grid arrows font ",
 	"nodes":   " type x y scale label subtitle description color iconPlane ",
 	"edges":   " from to label color arrow style waypoints ",
 	"groups":  " x y width height label color ",

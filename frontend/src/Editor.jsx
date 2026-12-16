@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { componentAsset, componentScale, MAX_COMPONENT_SCALE, MIN_COMPONENT_SCALE } from './core.mjs';
+import { BOARD_FONTS, componentAsset, componentScale, MAX_COMPONENT_SCALE, MIN_COMPONENT_SCALE, MAX_SUBTITLE } from './core.mjs';
 import { Icon } from './Icon.jsx';
 import { mountEditor } from './editor-controller.jsx';
 
@@ -53,7 +53,7 @@ function PeerCursors({ peers = [], scale = 1 }) {
 
 function ToolButton({ icon, label, title = label, tool, action, pressed, disabled, className = '', children, ...props }) {
   return <button className={'tool-button ' + className} data-tool={tool} data-action={action}
-    aria-label={label} title={title} aria-pressed={pressed} disabled={disabled} {...props}>
+    aria-label={label} data-tooltip={title} aria-pressed={pressed} disabled={disabled} {...props}>
     <Icon name={icon} />{children}</button>;
 }
 
@@ -62,9 +62,9 @@ function FileControls({ account, view, onSignOut, signingOut }) {
   return <>
     <header className="topbar" aria-label="Diagram">
       <div className="document-control board-dock">
-        <a className="brand-mark" href="/" aria-label="DiagClaw home" title="Back to workspace"><img src="/logo.jpg" alt="" /></a>
-        <button className="document-title" id="diagram-title" data-action="rename" title="Rename diagram">{view.title}</button>
-        <button className="icon-button" id="board-menu-toggle" popoverTarget="board-menu" title="Diagram actions" aria-label="Diagram actions"><Icon name="chevron-down" /></button>
+        <a className="brand-mark" href="/" aria-label="DiagClaw home" data-tooltip="Back to workspace"><img src="/logo.jpg" alt="" /></a>
+        <button className="document-title" id="diagram-title" data-action="rename" data-tooltip="Rename diagram">{view.title}</button>
+        <button className="icon-button" id="board-menu-toggle" popoverTarget="board-menu" data-tooltip="Diagram actions" aria-label="Diagram actions"><Icon name="chevron-down" /></button>
       </div>
       <div className="header-actions">
         {view.shared ? <>
@@ -72,11 +72,11 @@ function FileControls({ account, view, onSignOut, signingOut }) {
           {!view.roomLoading && !view.roomError && <BoardPresence account={account} peers={view.peers} />}
         </> : <span className={'save-status board-dock' + (view.pending ? ' pending' : '') + (view.failed ? ' error' : '')}
           id="save-status" role="status" title={view.saving}><span className="offline-dot" /><span className="save-text">{view.saving}</span></span>}
-        <button className="button board-collaborate" data-action="collaborate" aria-label={collaborationLabel} title={collaborationLabel}
+        <button className="button board-collaborate" data-action="collaborate" aria-label={collaborationLabel} data-tooltip={view.shared ? 'Invite people to this board' : 'Collaborate on this board'}
           disabled={view.roomLoading || Boolean(view.roomError)}><Icon name="users" /><span className="action-text">{collaborationLabel}</span></button>
-        <button className="button button-primary board-export" data-action="export" title="Export diagram" aria-label="Export diagram">
+        <button className="button button-primary board-export" data-action="export" data-tooltip="Export diagram" aria-label="Export diagram">
           <Icon name="download" /><span className="action-text">Export</span></button>
-        <button className="icon-button board-dock panel-button" data-action="toggle-inspector" title="Toggle properties"
+        <button className="icon-button board-dock panel-button" data-action="toggle-inspector" data-tooltip="Toggle properties"
           aria-label="Toggle properties" aria-controls="inspector" aria-expanded={view.inspectorOpen}><Icon name="sliders" /></button>
       </div>
     </header>
@@ -93,7 +93,7 @@ function FileControls({ account, view, onSignOut, signingOut }) {
 function Library({ view }) {
   return <aside className={'library' + (view.libraryOpen ? ' show' : '')} id="library" aria-label="Workspace sidebar">
     <header className="drawer-header"><h2>Library</h2><button className="icon-button" data-action="close-library"
-      aria-label="Close library" title="Close library"><Icon name="close" /></button></header>
+      aria-label="Close library" data-tooltip="Close library"><Icon name="close" /></button></header>
     <div className="library-tabs" role="tablist" aria-label="Diagram navigation">
       {[['layers', 'layers', 'Layers'], ['components', 'container', 'Components']].map(([tab, icon, label]) => <button key={tab}
         id={tab + '-tab'} data-library-tab={tab} role="tab" aria-selected={view.tab === tab}
@@ -103,7 +103,7 @@ function Library({ view }) {
       <div className="components-search">
         <label className="search"><span data-icon="search"><Icon name="search" /></span>
           <input id="search" placeholder="Find a component…" aria-label="Find a component" /><kbd>/</kbd></label>
-        <button className="icon-button" data-action="add-icon" title="Import custom icon" aria-label="Import custom icon"><Icon name="plus" /></button>
+        <button className="icon-button" data-action="add-icon" data-tooltip="Import custom icon" aria-label="Import custom icon"><Icon name="plus" /></button>
       </div>
       <div className="filters" id="filters" aria-label="Component categories">
         {view.filters.map((name) => <button key={name} className={'filter' + (name === view.category ? ' active' : '')}
@@ -112,7 +112,7 @@ function Library({ view }) {
       <div className="palette" id="palette">
         {view.components.length ? view.components.map((entry) => <button key={entry.id}
           className={'component' + (view.placement === entry.id ? ' active' : '')} data-component={entry.id}
-          draggable aria-label={'Place ' + entry.label} title={'Click or drag to place ' + entry.label}>
+          draggable aria-label={'Place ' + entry.label} data-tooltip={'Click or drag to place ' + entry.label}>
           <span className="asset-art"><img className="preview" src={entry.custom?.image || componentAsset(entry.id)} alt="" draggable={false} /></span>
           <span className="asset-name">{entry.label}</span>
         </button>) : <p className="palette-empty">No matching components.</p>}
@@ -131,7 +131,7 @@ function Library({ view }) {
       )) : <p className="palette-empty">Layers appear as you add items.</p>}</div>
     </div>
     <footer className="side-footer"><span className="offline-dot" /><span id="workspace-status">{view.workspace}</span>
-      <button className="icon-button" data-action="help" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><Icon name="help" /></button>
+      <button className="icon-button" data-action="help" data-tooltip="Keyboard shortcuts" aria-label="Keyboard shortcuts"><Icon name="help" /></button>
     </footer>
   </aside>;
 }
@@ -156,7 +156,7 @@ function Properties({ panel, open }) {
   const symbol = item?.type || { edges: 'connection', notes: 'note', groups: 'group' }[kind];
   return <aside className={'inspector' + (open ? ' show' : '')} id="inspector" aria-label="Properties">
     <header className="inspector-header"><Icon name="sliders" /><h2>Properties</h2>
-      <button className="icon-button" data-action="close-inspector" title="Close properties" aria-label="Close properties"><Icon name="close" /></button>
+      <button className="icon-button" data-action="close-inspector" data-tooltip="Close properties" aria-label="Close properties"><Icon name="close" /></button>
     </header>
     {diagram && <PropertiesFields key={revision} {...{ kind, item, diagram, title, symbol, shared }} />}
   </aside>;
@@ -166,7 +166,11 @@ function PropertiesFields({ kind, item, diagram, title, symbol, shared }) {
   if (!item) return <>
     <section className="panel-section"><h3>Diagram</h3><Field label="Name" name="name" value={diagram.name} />
       <Field label="Description" name="description" value={diagram.description} max={1000} area /></section>
-    <section className="panel-section"><h3>Canvas</h3><Toggle label="Show isometric grid" name="grid" value={diagram.grid} icon="grid" />
+    <section className="panel-section"><h3>Canvas</h3>
+      <label className="field">Board font<select data-field="font" defaultValue={diagram.font}>
+        {BOARD_FONTS.map((font) => <option key={font} value={font} style={{ fontFamily: font }}>{font}</option>)}
+      </select></label>
+      <Toggle label="Show isometric grid" name="grid" value={diagram.grid} icon="grid" />
       <Toggle label="Connector arrows" name="arrows" value={diagram.arrows} icon="arrow" /></section>
     <section className="panel-section"><h3>Overview</h3><div className="stats">
       <div className="stat"><span>Components</span><strong>{diagram.nodes.length}</strong></div>
@@ -174,7 +178,7 @@ function PropertiesFields({ kind, item, diagram, title, symbol, shared }) {
     </div></section>
     <section className="panel-section"><div className="panel-actions">
       <button className="button button-secondary" data-action="duplicate"><Icon name="copy" />{shared ? 'Save a local copy' : 'Duplicate'}</button>
-      {!shared && <button className="button button-secondary text-danger" data-action="delete-document" aria-label="Delete diagram" title="Delete diagram"><Icon name="trash" /></button>}
+      {!shared && <button className="button button-secondary text-danger" data-action="delete-document" aria-label="Delete diagram" data-tooltip="Delete diagram"><Icon name="trash" /></button>}
     </div></section>
   </>;
   return <>
@@ -182,7 +186,7 @@ function PropertiesFields({ kind, item, diagram, title, symbol, shared }) {
       <div className="panel-intro"><span className="panel-intro-mark"><Icon name={symbol} /></span><strong>{title}</strong></div>
       <Field label={kind === 'notes' ? 'Text' : 'Label'} name="label" value={item.label} area={kind === 'notes'} max={kind === 'notes' ? 110 : 60} />
       {kind === 'nodes' && <>
-        <Field label="Subtitle" name="subtitle" value={item.subtitle} max={65} />
+        <Field label="Subtitle" name="subtitle" value={item.subtitle} max={MAX_SUBTITLE} area />
         <Field label="Description" name="description" value={item.description} max={1000} area />
         {diagram.icons.some(({ id }) => id === item.type) && <Toggle label="Lay icon on the grid" name="iconPlane" value={item.iconPlane} icon="grid" />}
       </>}
@@ -213,7 +217,7 @@ function Board({ view }) {
   return <main className="canvas-area" id="canvas-area" aria-label="Diagram canvas">
     <svg id="canvas" role="group" aria-label="Isometric diagram editor" tabIndex={0}>
       <g id="grid-layer" pointerEvents="none"><rect id="grid-viewport" fill="url(#iso-grid)" /></g>
-      <g id="scene" fontFamily="Forum, Georgia, serif" />
+      <g id="scene" />
       <g id="resize-handles" aria-hidden="true" />
       <g id="connection-preview" pointerEvents="none" className="connection-guide">
         <path fill="none" stroke="var(--accent)" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" />
@@ -223,7 +227,7 @@ function Board({ view }) {
       <PeerCursors peers={view.peers} scale={view.cursorScale} />
     </svg>
     <div className="workspace-toolbar board-dock" role="group" aria-label="Diagram tools">
-      {tool('select', 'cursor', 'Select', 'Select (V)')}{tool('hand', 'hand', 'Pan', 'Pan (H or Space)')}<i />
+      {tool('select', 'cursor', 'Select', 'Select (V)')}{tool('hand', 'hand', 'Pan', 'Pan (H, Space or right-drag)')}<i />
       <ToolButton action="library" className="component-tool" icon="container" title="Find a component (/)"
         label="Find a component" aria-controls="library" aria-expanded={view.libraryOpen}><span className="component-tool-label">Components</span></ToolButton>
       {tool('connect', 'connection', 'Connect', 'Connect (C)')}{tool('note', 'note', 'Add note', 'Add note (T)')}
@@ -241,7 +245,7 @@ function Board({ view }) {
     <div className="canvas-footer" aria-label="Canvas controls">
       <div className="view-controls board-dock" role="group" aria-label="View controls">
         <ToolButton action="zoom-out" icon="minus" label="Zoom out" />
-        <button className="zoom-value" id="zoom-value" data-action="zoom-reset" title="Reset zoom">{view.zoom}</button>
+        <button className="zoom-value" id="zoom-value" data-action="zoom-reset" aria-label="Reset zoom" data-tooltip="Reset zoom">{view.zoom}</button>
         <ToolButton action="zoom-in" icon="plus" label="Zoom in" /><i />
         <ToolButton action="fit" icon="fit" label="Fit diagram" title="Fit diagram (F)" />
       </div>
@@ -255,7 +259,7 @@ function Board({ view }) {
       <ToolButton action="toggle-minimap" icon="map" label="Show overview" title="Toggle overview" aria-controls="minimap" pressed={Boolean(view.map)} />
       <ToolButton action="help" icon="help" label="Keyboard shortcuts" />
     </div>
-    <button className="minimap board-dock" id="minimap" data-action="fit" title="Fit diagram" aria-label="Minimap. Fit diagram." hidden={!view.map}>
+    <button className="minimap board-dock" id="minimap" data-action="fit" data-tooltip="Fit diagram (F)" aria-label="Minimap. Fit diagram." hidden={!view.map}>
       <svg viewBox="0 0 148 84" aria-hidden="true" /><span><Icon name="map" /> Overview</span>
     </button>
   </main>;
@@ -275,6 +279,7 @@ export default function Editor({ account, onSignOut, signingOut }) {
   return <div className="studio">
     <FileControls account={account} view={view} onSignOut={onSignOut} signingOut={signingOut} /><Library view={view} /><Board view={view} />
     <Properties panel={view.panel} open={view.inspectorOpen} />
+    <div className="board-tooltip" id="board-tooltip" role="tooltip" hidden />
     <input type="file" id="diagram-file" accept=".json,application/json" hidden />
     <input type="file" id="icon-file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden />
     <dialog className="dialog" id="dialog" aria-labelledby="dialog-title"><div id="dialog-content">

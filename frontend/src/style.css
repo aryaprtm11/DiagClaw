@@ -6,6 +6,13 @@
 }
 
 @font-face {
+  font-family: Poppins;
+  src: url("/assets/fonts/Poppins-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
   font-family: Forum;
   src: url("/assets/fonts/Forum-Regular.ttf") format("truetype");
   font-weight: 400;
@@ -313,7 +320,7 @@ kbd { border: 1px solid var(--line); border-radius: 4px; padding: 2px 5px; color
   isolation: isolate;
   overflow: hidden;
   height: 100%;
-  background: var(--surface);
+  background: #fff;
 }
 #canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; outline-offset: -3px; }
 #canvas[data-tool="hand"], #canvas[data-tool="hand"] .scene-item { cursor: grab; }
@@ -361,6 +368,22 @@ kbd { border: 1px solid var(--line); border-radius: 4px; padding: 2px 5px; color
 .component-tool { display: flex; justify-content: center; gap: 6px; width: auto; padding-inline: 7px; font-size: 12px; font-weight: 650; }
 .zoom-value { min-width: 43px; align-self: stretch; border: 0; background: transparent; font-size: 11px; font-variant-numeric: tabular-nums; }
 .zoom-value:hover { color: var(--accent); }
+.board-tooltip {
+  position: fixed;
+  z-index: 12;
+  max-width: min(260px, calc(100vw - 16px));
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: white;
+  background: #292526;
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  box-shadow: 0 2px 6px #21171924;
+}
+.studio:has(.board-tooltip:not([hidden])) .tool-hint { visibility: hidden; }
 .minimap {
   bottom: calc(var(--board-gutter) + 47px);
   right: var(--board-gutter);
