@@ -100,6 +100,12 @@ Pada stack Git di Docker Standalone, gunakan **Repository reference** `refs/head
 
 Untuk pengembangan, `docker compose up --build` memakai `compose.override.yml` dan membangun image dari kode lokal.
 
+### Akses lewat IP server atau domain
+
+Untuk akses langsung di LAN, atur `DIAGCLAW_BIND_IP=0.0.0.0` di **Environment variables** pada stack, lalu redeploy. Buka `http://IP-SERVER:4173` dari perangkat lain. Kamu juga bisa mengisi IP LAN tertentu sebagai alamat bind. Untuk akses HTTP langsung di LAN, gunakan `DIAGRAM_IC_SECURE_COOKIES=false`.
+
+Untuk akses dari internet, gunakan reverse proxy HTTPS dan atur `DIAGRAM_IC_SECURE_COOKIES=true`. Reverse proxy yang berjalan langsung di host Docker dapat meneruskan permintaan ke `http://127.0.0.1:4173` dengan alamat bind bawaan. Jika proxy juga berjalan sebagai container, sambungkan proxy ke jaringan stack dan gunakan `http://diagram-ic:3000`. Teruskan header `Host` publik ke aplikasi.
+
 ## Penyimpanan server
 
 Penyimpanan opsional menyediakan ruang bersama untuk akun yang sudah masuk dan memiliki token akses. Server menyimpan snapshot dan tiga revisi sebelumnya. Menu **Server storage** menyediakan penerbitan snapshot, pengarsipan yang bisa dibatalkan, dan pemulihan versi sebelumnya sebagai dokumen lokal baru. Selama sesi server terhubung, perubahan dari dokumen yang diterbitkan atau dibuka dari server ikut disinkronkan. Penyimpanan lokal tetap berjalan saat jaringan putus. Konflik versi menjeda sinkronisasi dan perubahan lokal dapat diterbitkan sebagai salinan terpisah.
