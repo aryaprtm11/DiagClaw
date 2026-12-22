@@ -4,7 +4,7 @@ import { blank, createNode, normalize } from './src/core.mjs';
 import { sceneOf, movers, translate, smartSnap, copiesOf, descendants, devices, marquee } from './src/scene.mjs';
 import { lineJumps, connectorRoute, atFraction } from './src/connectors.mjs';
 import { applyBoardChanges, boardChanges } from './src/board-changes.mjs';
-import { artwork } from './src/graphics.mjs';
+import { artwork, captionsFor, svgFile } from './src/graphics.mjs';
 
 function fixture() {
   const board = blank();
@@ -14,6 +14,24 @@ function fixture() {
   board.notes.push({id:'note',parentId:a.id,label:'Child',x:0,y:0});
   return normalize(board);
 }
+
+test('services round-trip through shared edits, grow the caption and escape names in exports', () => {
+  const old = fixture();
+  delete old.nodes[0].services;
+  const board = normalize(old);
+  assert.deepEqual(board.nodes[0].services, []);
+  assert.doesNotMatch(artwork(board), /service-names/);
+  const next = structuredClone(board);
+  next.nodes[0].services = [' Nginx ', '   ', null, 'API <internal>', 'a'.repeat(95)];
+  const updated = applyBoardChanges(board, boardChanges(board, normalize(next)));
+  const node = updated.nodes[0];
+  assert.deepEqual(node.services, ['Nginx', 'API <internal>', 'a'.repeat(95)]);
+  const caption = captionsFor(updated).nodes.get(node);
+  assert.ok(caption.serviceRows.length > 3);
+  assert.ok(caption.height > captionsFor(board).nodes.get(board.nodes[0]).height);
+  assert.match(svgFile(updated), /Nginx[\s\S]*API &lt;internal&gt;/);
+  assert.deepEqual(applyBoardChanges(updated, boardChanges(updated, board)).nodes[0].services, []);
+});
 
 test('marquee and group movement respect diagram, locks and manual bends',()=>{
   const board=fixture();

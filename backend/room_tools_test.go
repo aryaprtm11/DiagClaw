@@ -35,13 +35,18 @@ func TestRoomToolsAndGuestIsolation(t *testing.T) {
 		t.Fatal(comment.Body)
 	}
 	batch := map[string]any{"clientId": "client1", "sequence": 1, "changes": []map[string]any{
-		{"kind": "nodes", "action": "patch", "id": "db", "values": map[string]any{"ip": "10.0.0.4", "locked": true, "label": "DB1"}},
+		{"kind": "nodes", "action": "patch", "id": "db", "values": map[string]any{
+			"ip": "10.0.0.4", "locked": true, "label": "DB1", "services": []string{"PostgreSQL", "PgBouncer"},
+		}},
 	}}
 	if r := request(handler, "POST", path+"/changes", "", batch, owner); r.Code != 200 {
 		t.Fatal(r.Body)
 	}
 	handler = testHandler(t, directory, false, fstest.MapFS{})
 	view := request(handler, "POST", path+"/guest", "", link)
+	if !strings.Contains(view.Body.String(), `"services":["PostgreSQL","PgBouncer"]`) {
+		t.Fatal("service list not preserved after restart")
+	}
 	if view.Code != 200 || !strings.Contains(view.Body.String(), "DB1") || strings.Contains(view.Body.String(), "private message") || strings.Contains(view.Body.String(), "Database") {
 		t.Fatal(view.Body)
 	}

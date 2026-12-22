@@ -6,9 +6,10 @@ function text(value) {
   return blocksOf(value || '').map(block=>block.runs.map(run=>run.text).join('')).join('\n');
 }
 
+const headers = ['Diagram','Component','Type','Services',...Object.values(deviceFields),'Status source','IP conflict','Subtitle','Description'];
+
 async function spreadsheet(records) {
   const {default:write} = await import('write-excel-file/browser');
-  const headers = ['Diagram','Component','Type',...Object.values(deviceFields),'Status source','IP conflict','Subtitle','Description'];
   const data = records.map(record=>record.map(value=>({type:String,value:String(value || '')})));
   return write([headers.map(value=>({value,fontWeight:'bold',backgroundColor:'#922E35',color:'#FFFFFF'})), ...data],
     { sheet:'Inventory',stickyRowsCount:1,columns:headers.map(name=>({width:name==='Description'?58:25})) }).toBlob();
@@ -32,7 +33,7 @@ async function renderDiagram(svg) {
 export async function report(format,model,rows,svg) {
   const name = id => model.nodes.find(n=>n.id===id)?.label || model.name;
   const records = rows.map(n=>[name(n.parentId),n.label,model.icons.find(i=>i.id===n.type)?.label || n.type,
-    ...Object.keys(deviceFields).map(key=>n[key]),n.monitored?'Prometheus':'Manual',n.conflict?'Yes':'No',text(n.subtitle),text(n.description)]);
+    n.services?.join(', '),...Object.keys(deviceFields).map(key=>n[key]),n.monitored?'Prometheus':'Manual',n.conflict?'Yes':'No',text(n.subtitle),text(n.description)]);
   if (format==='xlsx') return spreadsheet(records);
 
   const {jsPDF} = await import('jspdf');
@@ -60,7 +61,6 @@ export async function report(format,model,rows,svg) {
     const w = canvas.width*scale, h = canvas.height*scale;
     pdf.addImage(canvas,'PNG',(297-w)/2,35+(155-h)/2,w,h);
   }
-  const details = ['Diagram','Component','Type',...Object.values(deviceFields),'Status source','IP conflict','Subtitle','Description'];
   header('Device inventory  /  '+rows.length);
   function line(label,value) {
     pdf.setFontSize(10);
@@ -78,7 +78,7 @@ export async function report(format,model,rows,svg) {
     y+=5;
     pdf.setTextColor('#9d3039').setFontSize(12).text((i+1)+'. '+record[1],15,y,{maxWidth:260});
     y+=9;
-    record.forEach((value,k)=>{if(k!==1 && value) line(details[k],value);});
+    record.forEach((value,k)=>{if(k!==1 && value) line(headers[k],value);});
     y+=4;
   });
   return pdf.output('blob');

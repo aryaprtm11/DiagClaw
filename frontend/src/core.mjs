@@ -11,6 +11,13 @@ export const arrowSize = (value) => Number.isFinite(value)
 export const DEFAULT_GROUP_COLOR = '#426196';
 export const BOARD_FONTS = ['Forum', 'Poppins'];
 export const MAX_SUBTITLE = 500;
+export const MAX_SERVICES = 100;
+export const MAX_SERVICE_NAME = 100;
+export function serviceNames(values) {
+  if (!Array.isArray(values)) return [];
+  return values.slice(0, MAX_SERVICES).map(value => typeof value === 'string'
+    ? value.replace(/[\r\n]+/g, ' ').trim().slice(0, MAX_SERVICE_NAME) : '').filter(Boolean);
+}
 export const MIN_COMPONENT_SCALE = .25;
 export const MAX_COMPONENT_SCALE = 4;
 export function componentScale(value) {
@@ -61,7 +68,7 @@ export function createNode(kind, x, y) {
   const item = PALETTE.find((entry) => entry.id === kind);
   return {
     ...layerFields({}), ...Object.fromEntries(Object.keys(deviceFields).map(key => [key, ''])), status: 'Unknown',
-    id: makeId(), type: kind, x, y, scale: 1,
+    id: makeId(), type: kind, x, y, scale: 1, services: [],
     label: item?.label || 'Custom component', subtitle: item?.family || 'Custom',
     color: item?.color || DEFAULT_NODE_COLOR, description: '', iconPlane: false
   };
@@ -119,7 +126,7 @@ export function normalize(input) {
     .map(({ id, label, image, iconPlane }) => ({ id, label: trim(label, 45) || 'Custom icon', image, iconPlane: iconPlane === true }));
   const types = new Set([...PALETTE.map((item) => item.id), ...icons.map((item) => item.id)]);
   const nodes = bounded(input.nodes, 400).filter(distinct).map((node) => ({
-    ...layerFields(node),
+    ...layerFields(node), services: serviceNames(node.services),
     ...Object.fromEntries(Object.keys(deviceFields).map(key => [key, trim(node[key], 100)])),
     status: statuses.includes(node.status) ? node.status : 'Unknown',
     id: node.id, type: types.has(node.type) ? node.type : 'external',

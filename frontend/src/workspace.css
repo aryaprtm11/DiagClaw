@@ -35,6 +35,10 @@
 .device-fields summary { font-weight:bold; font-size:14px; cursor:pointer; }
 .device-fields .field { margin-top:10px; }
 .device-fields small { color:var(--subtle); }
+.service-row { display:flex; align-items:flex-end; gap:5px; }
+.service-row .field { flex:1; min-width:0; }
+.service-row .icon-button:hover { color:var(--accent-dark); }
+.service-fields .add-service { margin-top:10px; width:100%; justify-content:center; }
 .tool-section { display:grid; min-width:0; gap:10px; font-size:14px; }
 .tool-section article { border-top:1px solid var(--line); padding:12px 0 0; overflow-wrap:anywhere; }
 .tool-section article p { white-space:pre-wrap; font-size:14px; margin:6px 0; }

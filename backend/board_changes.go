@@ -20,7 +20,7 @@ type boardObject = map[string]json.RawMessage
 
 var boardFields = map[string]string{
 	"diagram": " name description grid arrows font ",
-	"nodes":   " type x y scale label subtitle description color iconPlane locked parentId hostname ip network os cpu ram storage environment location status instance ",
+	"nodes":   " type x y scale label subtitle description color iconPlane locked parentId hostname ip network os cpu ram storage environment location status instance services ",
 	"edges":   " from to label color arrow arrowSize style waypoints locked parentId fromPort toPort both traffic startLabel endLabel thickness ",
 	"groups":  " x y width height label color locked parentId ",
 	"notes":   " x y label color locked parentId ",

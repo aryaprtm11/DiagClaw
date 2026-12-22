@@ -67,8 +67,11 @@ function subtitleLine({ parts, y, size, level }) {
 function nodeCaption(node, font) {
   const label = node.label.length > 23 ? node.label.slice(0, 22) + '…' : node.label;
   const { rows, height } = subtitleLayout(node.subtitle, font);
-  const width = Math.max(53, textWidth(label, font, 14), ...rows.map((row) => row.width)) + 20;
-  return { label, rows, width, height: 22 + height };
+  const services = subtitleLayout(node.services?.join('\n'), font);
+  const width = Math.max(53, textWidth(label, font, 14), ...rows.map(row => row.width),
+    ...services.rows.map(row => row.width)) + 20;
+  return { label, rows, width, serviceRows: services.rows, serviceOffset: height + 9,
+    height: 22 + height + (services.height ? services.height + 9 : 0) };
 }
 
 // Follow the lower-right edge from the bottom corner towards decreasing grid Y.
@@ -251,7 +254,7 @@ export function artwork(model, options = {}) {
   });
   const shapes = model.nodes.slice().sort((a, b) => a.x + a.y - b.x - b.y).map((node) => {
     const { x, y } = project(node.x, node.y);
-    const { width, height, label, rows } = captions?.nodes.get(node) ?? {};
+    const { width, height, label, rows, serviceRows, serviceOffset } = captions?.nodes.get(node) ?? {};
     const ring = picked(node) || source === node.id;
     return layer('nodes', node, `<g transform="translate(${x} ${y})" ${accessibility('nodes', node, interactive)}>
       <path class="selection-ring" d="M-50 0 0-27 50 0 0 27Z" fill="none" stroke-width="2" opacity="${ring ? 1 : 0}"/>
@@ -260,7 +263,11 @@ export function artwork(model, options = {}) {
       ${node.conflict || (node.status && node.status !== 'Unknown') ? `<circle cx="32" cy="-20" r="6" stroke="white" stroke-width="2" fill="${node.conflict ? '#ef8b11' : node.status === 'Online' ? '#119368' : node.status === 'Offline' ? '#d33b40' : '#5974b0'}"><title>${node.conflict ? 'Duplicate IP' : esc(node.status)}</title></circle>` : ''}
       ${labels ? `<rect x="${-width / 2}" y="30" width="${width}" height="${height}" rx="6" fill="#fff" stroke="#dedee2"/>
       <text x="0" y="45" text-anchor="middle" fill="#24242b" font-size="14">${esc(label)}</text>
-      ${rows.map(subtitleLine).join('')}` : ''}
+      ${rows.map(subtitleLine).join('')}
+      ${serviceRows.length ? `<g class="service-names" transform="translate(0 ${serviceOffset})">
+        <path d="M${8 - width / 2} 45 H${width / 2 - 8}" stroke="#e5e2e2"/>
+        ${serviceRows.map(subtitleLine).join('')}
+      </g>` : ''}` : ''}
     </g>`);
   });
   const notes = model.notes.map((note) => {

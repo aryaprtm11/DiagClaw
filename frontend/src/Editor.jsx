@@ -15,7 +15,7 @@ const emptyView = {
 const cursorColors = ['#ab3035', '#1467be', '#108151', '#883fb0', '#b9550a', '#087e8e', '#c32b78', '#627311'];
 const peerColor = (index) => cursorColors[index] ?? `hsl(${(index * 137.508) % 360} 72% 36%)`;
 
-import { deviceFields, statuses, ports } from './core.mjs';
+import { deviceFields, statuses, ports, MAX_SERVICES, MAX_SERVICE_NAME, serviceNames } from './core.mjs';
 import ThemeButton from './ThemeButton.jsx';
 import { Presentation, History, TableProperties, Lock, LockOpen, MessageCircle, FolderOpen, ArrowLeft, ScanEye } from 'lucide-react';
 
@@ -190,6 +190,44 @@ function Toggle({ label, name, value, icon }) {
     <input className="toggle" type="checkbox" data-field={name} defaultChecked={value} /></label>;
 }
 
+function ServiceFields({ item, readOnly }) {
+  const [rows, setRows] = useState(() => item.services?.length ? item.services : ['']);
+  function save(element, names) {
+    element.dispatchEvent(new CustomEvent('services-change', {
+      bubbles: true, detail: { id: item.id, services: serviceNames(names) }
+    }));
+  }
+  function remove(button, index) {
+    const next = rows.filter((_, i) => i !== index);
+    setRows(next.length ? next : ['']);
+    save(button, next);
+  }
+  return <details className="panel-section device-fields service-fields" open>
+    <summary>Service</summary>
+    {rows.map((name, index) => <div className="service-row" key={index}>
+      <label className="field">{rows.length === 1 ? 'Service name' : 'Service name ' + (index + 1)}
+        <input type="text" data-service-name="" value={name} maxLength={MAX_SERVICE_NAME}
+          placeholder="e.g. Nginx" autoFocus={index > 0 && index === rows.length - 1 && !item.services?.[index]}
+          onChange={event => setRows(rows.map((value, i) => i === index ? event.target.value : value))}
+          onBlur={event => {
+            setRows(rows.map(value => value.trim()));
+            save(event.target, rows);
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
+          }} />
+      </label>
+      {!readOnly && (rows.length > 1 || name) && <button type="button" className="icon-button"
+        aria-label={'Remove service ' + (index + 1)} data-tooltip="Remove service"
+        onClick={event => remove(event.currentTarget, index)}><Icon name="trash" /></button>}
+    </div>)}
+    {!readOnly && <button type="button" className="button button-secondary add-service"
+      disabled={rows.length >= MAX_SERVICES} onClick={() => setRows([...rows, ''])}>
+      <Icon name="plus" />Add service
+    </button>}
+  </details>;
+}
+
 function Properties({ panel, open }) {
   const { kind, item, diagram, revision, shared } = panel || {};
   const title = { nodes: 'Component', edges: 'Connector', notes: 'Note', groups: 'Group' }[kind];
@@ -275,6 +313,7 @@ function PropertiesFields({ kind, item, diagram, title, symbol, shared, readOnly
         <Field key={key} name={key} label={label} value={item[key] || ''} max={100}/>)}
       <small>Use the exact Prometheus instance label, including the port.</small>
     </details>}
+    {kind === 'nodes' && <ServiceFields item={item} readOnly={readOnly} />}
     {kind !== 'edges' && <section className="panel-section"><h3>Position &amp; size</h3><div className="field-row">
       <Field label="Grid X" name="x" value={item.x} type="number" /><Field label="Grid Y" name="y" value={item.y} type="number" />
       {kind === 'nodes' && <Field label="Image size (%)" name="scale" value={Math.round(componentScale(item.scale) * 100)}

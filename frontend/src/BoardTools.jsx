@@ -107,14 +107,15 @@ export function Inventory({ rows:initialRows, locate, monitoring:initialStatus }
     return ()=>window.removeEventListener('device-status',refresh);
   },[]);
   const [query,setQuery] = useState('');
-  const matches = rows.filter(row=>[row.label,row.type,...Object.keys(deviceFields).map(k=>row[k])].join(' ').toLowerCase().includes(query.toLowerCase()));
+  const matches = rows.filter(row=>[row.label,row.type,...(row.services || []),...Object.keys(deviceFields).map(k=>row[k])].join(' ').toLowerCase().includes(query.toLowerCase()));
   return <section className="tool-section inventory">
-    <div className="tool-row"><input className="tool-input" type="search" placeholder="Search name, address, environment…" value={query} onChange={e=>setQuery(e.target.value)} />
+    <div className="tool-row"><input className="tool-input" type="search" placeholder="Search name, service, address…" value={query} onChange={e=>setQuery(e.target.value)} />
       <button data-action="xlsx">Excel</button><button data-action="pdf">PDF</button></div>
     <p>{matches.length} of {rows.length} devices · {monitoring}</p>
-    <div className="inventory-scroll"><table><thead><tr><th>Component</th>{Object.values(deviceFields).map(label=><th key={label}>{label}</th>)}</tr></thead>
+    <div className="inventory-scroll"><table><thead><tr><th>Component</th><th>Services</th>{Object.values(deviceFields).map(label=><th key={label}>{label}</th>)}</tr></thead>
       <tbody>{matches.map(row=><tr key={row.id}>
         <td><button onClick={()=>locate(row)}>{row.label}</button></td>
+        <td>{row.services?.join(', ') || '—'}</td>
         {Object.keys(deviceFields).map(k=><td key={k}>{row[k] || '—'}{k==='ip' && row.conflict && <strong className="warning"> Duplicate</strong>}{k==='status' && row.monitored && ' · Live'}</td>)}
       </tr>)}</tbody></table></div>
   </section>;

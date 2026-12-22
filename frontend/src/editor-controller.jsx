@@ -1,5 +1,5 @@
 import { arrowSize, blank, color, componentAsset, componentScale, createNode, DEFAULT_EDGE_COLOR, DEFAULT_GROUP_COLOR,
-  importDocuments, makeId, MAX_BYTES, normalize, PALETTE, project, sample, unproject } from './core.mjs';
+  importDocuments, makeId, MAX_BYTES, normalize, PALETTE, project, sample, serviceNames, unproject } from './core.mjs';
 import { artwork, boardFont, bounds, captionsFor, illustrationDefinitions, resizeHandles, resizeItem, svgFile } from './graphics.mjs';
 import { cloudRequest, local } from './storage.mjs';
 import { Icon } from './Icon.jsx';
@@ -505,7 +505,7 @@ export function mountEditor(publishView, account) {
     transform();
   }
 
-  function draw() {
+  function draw(servicePreview) {
     let display = model;
     if (drag?.preview && drag.type === 'group') {
       display = { ...model, groups: [...model.groups, drag.preview] };
@@ -515,6 +515,10 @@ export function mountEditor(publishView, account) {
       display = { ...model, [kind]: model[kind].map((item) => item.id === id ? preview : item) };
     }
     display = sceneOf({ ...display, nodes: devices(display,monitored) },parentId);
+    if (Array.isArray(servicePreview) && selected?.kind === 'nodes') {
+      const node = display.nodes.find(item => item.id === selected.id);
+      if (node) node.services = servicePreview;
+    }
     scene.setAttribute('font-family', boardFont(display).family);
     const captions = captionsFor(display);
     scene.innerHTML = artwork(display, { selected, selection, interactive: true, source: drag?.snapId || source, illustrations, captions });
@@ -1003,6 +1007,11 @@ export function mountEditor(publishView, account) {
   });
 
   listen(inspector, 'input', (event) => {
+    if (event.target.matches('[data-service-name]')) {
+      const names = Array.from(inspector.querySelectorAll('[data-service-name]'), input => input.value);
+      draw(serviceNames(names));
+      return;
+    }
     if (event.target.type === 'color') event.target.nextElementSibling.value = event.target.value;
     if (event.target.dataset.field==='thickness') {
       event.target.closest('label').querySelector('output').value=event.target.value+' px';
@@ -1042,6 +1051,9 @@ export function mountEditor(publishView, account) {
       if (entry) entry[key] = value;
     }, key === 'arrow' || key==='network' || key==='ip');
   }
+  listen(inspector, 'services-change', (event) => {
+    if (selected?.kind === 'nodes' && selected.id === event.detail.id) changeField('services', event.detail.services);
+  });
   listen(inspector, 'rich-change', (event) => {
     const key = event.target.dataset.field;
     if (key === 'description' || key === 'subtitle') changeField(key, event.detail);
