@@ -3,14 +3,15 @@ import { normalize, deviceFields } from './core.mjs';
 import { roomTool } from './collaboration.mjs';
 import { Preview } from './Guest.jsx';
 import { local } from './storage.mjs';
+import { isWhiteboard } from './whiteboard-model.mjs';
 
 const time = value => new Date(value).toLocaleString();
 
-export function GuestLink({ id }) {
+export function GuestLink({ id, whiteboard }) {
   const [link,setLink] = useState('');
   const [message,setMessage] = useState('');
   async function change(revoke) {
-    if (!confirm(revoke ? 'Revoke guest access?' : 'Replace any previous guest link? Anyone with this link can see all diagrams and device details.')) return;
+    if (!confirm(revoke ? 'Revoke guest access?' : 'Replace any previous guest link? Anyone with this link can see the board.')) return;
     try {
       const {token} = await roomTool(id,'guest-link',{revoke});
       setLink(token ? location.origin+'/editor?guest='+encodeURIComponent(id)+'#token='+token : '');
@@ -18,7 +19,7 @@ export function GuestLink({ id }) {
     } catch(e) { setMessage(e.message); }
   }
   return <section className="tool-section"><strong>Guests · view only</strong>
-    <p>No account required. Includes nested diagrams and device details.</p>
+    <p>{whiteboard ? 'No account required. Includes all whiteboard content.' : 'No account required. Includes nested diagrams and device details.'}</p>
     {link && <input className="tool-input" readOnly aria-label="Guest link" value={link} onFocus={e=>e.target.select()}/>}
     <div className="tool-row"><button onClick={()=>change(false)}>Create guest link</button>
       {link && <button onClick={()=>navigator.clipboard.writeText(link).then(()=>setMessage('Copied.'),()=>setMessage('Select the link to copy it manually.'))}>Copy</button>}
@@ -78,13 +79,14 @@ export function Timeline({ boardId, room, restore, readOnly, recovery }) {
     {error && <p role="alert">{error}</p>}
     {preview ? <>
       <strong>{preview.item.revision!=='draft' && 'Before '}{preview.item.summary}</strong><p>{time(preview.item.at)} · {preview.item.author}</p>
-      <select className="tool-input" aria-label="Preview diagram" value={parent} onChange={e=>setParent(e.target.value)}>
+      {!isWhiteboard(preview.model) && <select className="tool-input" aria-label="Preview diagram" value={parent} onChange={e=>setParent(e.target.value)}>
         <option value="">Overview</option>
         {preview.model.nodes.filter(n=>['nodes','notes','edges','groups'].some(k=>preview.model[k].some(child=>child.parentId===n.id))).map(n=>
           <option key={n.id} value={n.id}>{n.label}</option>)}
-      </select>
+      </select>}
       <Preview model={preview.model} parent={parent} />
-      <p>{preview.model.nodes.length} components · {preview.model.edges.length} connections</p>
+      <p>{isWhiteboard(preview.model) ? preview.model.objects.length + ' objects' :
+        preview.model.nodes.length + ' components · ' + preview.model.edges.length + ' connections'}</p>
       <div className="tool-row"><button onClick={()=>setPreview(null)}>Back</button>
         {!readOnly && <button onClick={()=>restore(preview.model)}>Restore this version</button>}</div>
     </> : <>

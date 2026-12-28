@@ -25,6 +25,7 @@ var boardFields = map[string]string{
 	"groups":  " x y width height label color locked parentId ",
 	"notes":   " x y label color locked parentId ",
 	"icons":   " label image iconPlane ",
+	"objects": " type x y width height text stroke fill strokeWidth fontSize opacity order locked dashed sketch bold group points image format start end ",
 }
 
 func rawString(raw json.RawMessage) string {
@@ -96,7 +97,14 @@ func applyBoardChanges(model json.RawMessage, changes []boardChange) (json.RawMe
 		if kind == "diagram" {
 			continue
 		}
+		if kind == "objects" && rawString(diagram["mode"]) != "whiteboard" {
+			continue
+		}
 		var rows []boardObject
+		if kind == "objects" && len(diagram[kind]) == 0 {
+			collections[kind] = rows
+			continue
+		}
 		if err := json.Unmarshal(diagram[kind], &rows); err != nil {
 			return nil, err
 		}
@@ -158,6 +166,9 @@ func applyBoardChanges(model json.RawMessage, changes []boardChange) (json.RawMe
 		}
 	}
 	collections["edges"] = kept
+	if len(collections["objects"]) > 1000 {
+		return nil, errors.New("The whiteboard has reached its object limit.")
+	}
 	for kind, rows := range collections {
 		if rows == nil {
 			rows = []boardObject{}

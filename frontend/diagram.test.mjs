@@ -38,7 +38,7 @@ test('JSON imports get new IDs and preserve both the source document and custom 
   assert.equal(imported.nodes[0].description, 'Metadata');
   assert.equal(imported.nodes[0].iconPlane, true);
   assert.equal(normalize(imported).icons[0].image, image);
-  assert.throws(() => importDocuments({ title: 'Invalid document' }), /Choose a DiagClaw or FossFLOW/);
+  assert.throws(() => importDocuments({ title: 'Invalid document' }), /Choose a DiagClaw, FossFLOW, or Excalidraw/);
 });
 
 test('FossFLOW views retain nodes, anchors, groups, and notes', () => {

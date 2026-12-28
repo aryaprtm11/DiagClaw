@@ -4,6 +4,10 @@ import { artwork, bounds } from './graphics.mjs';
 import { Icon } from './Icon.jsx';
 import { dashboardPreferencesKey, local } from './storage.mjs';
 import { listSharedBoards, sharedEditor } from './collaboration.mjs';
+import { NotebookPen } from 'lucide-react';
+import { boardBounds, isWhiteboard } from './whiteboard-model.mjs';
+import { whiteboardArt } from './whiteboard-art.mjs';
+import { whiteboardTemplates } from './whiteboard-templates.mjs';
 import './home.css';
 
 const views = [
@@ -38,7 +42,8 @@ const templates = [
     'Event pipeline', 'An event-driven flow from the queue to processing and storage.',
     [['gateway', -4, 1, 'Ingress'], ['queue', -1, 1, 'Event queue'], ['function', 1, 0, 'Processor'], ['storage', 4, -1, 'Object store']],
     [[0, 1], [1, 2], [2, 3]]
-  ) }
+  ) },
+  ...whiteboardTemplates
 ];
 
 function readPreferences(prefsKey) {
@@ -71,6 +76,11 @@ import ThemeButton from './ThemeButton.jsx';
 import { sceneOf } from './scene.mjs';
 
 function Preview({ diagram }) {
+  if (isWhiteboard(diagram)) {
+    const box = boardBounds(diagram.objects);
+    return <svg viewBox={[box.x - 18, box.y - 36, box.width + 36, box.height + 54].join(' ')} aria-hidden="true"
+      dangerouslySetInnerHTML={{ __html: whiteboardArt(diagram.objects) }} />;
+  }
   diagram = sceneOf(diagram);
   const { x, y, width, height } = bounds(diagram);
   return <svg viewBox={`${x} ${y} ${width} ${height}`} aria-hidden="true"
@@ -78,13 +88,14 @@ function Preview({ diagram }) {
 }
 
 function BoardCard({ diagram, starred, onStar, onMenu }) {
-  const art = Boolean(diagram.nodes.length || diagram.edges.length || diagram.groups.length || diagram.notes.length);
+  const isWhite = isWhiteboard(diagram);
+  const art = Boolean(diagram.objects?.length || diagram.nodes.length || diagram.edges.length || diagram.groups.length || diagram.notes.length);
   return <article className="board-card" data-board={diagram.id}>
     <a className="board-link" href={editorUrl(diagram.id)}>
       <span className={'board-preview' + (art ? '' : ' blank-preview')}>
-        {art ? <Preview diagram={diagram} /> : <Icon name="diagram" />}
+        {art ? <Preview diagram={diagram} /> : isWhite ? <NotebookPen size={24} /> : <Icon name="diagram" />}
       </span>
-      <span className="board-meta"><strong>{diagram.name}</strong><small>{modifiedLabel(diagram.updatedAt)}</small></span>
+      <span className="board-meta"><strong>{diagram.name}</strong><small>{isWhite ? 'Whiteboard · ' : ''}{modifiedLabel(diagram.updatedAt)}</small></span>
     </a>
     <div className="board-tools">
       <button className="icon-button" data-star={diagram.id} aria-label={`${starred ? 'Unstar' : 'Star'} ${diagram.name}`}
@@ -279,6 +290,9 @@ export default function Home({ account, onSignOut, signingOut }) {
       <ThemeButton />
       <button className="home-button secondary-action" data-action="import" aria-label="Import JSON" title="Import JSON"
         onClick={() => inputRef.current.click()}><Icon name="upload" /><span>Import JSON</span></button>
+      <button className="home-button secondary-action" aria-label="New whiteboard" title="New whiteboard" disabled={busy}
+        data-create-whiteboard onClick={() => write(() => openNew([whiteboardTemplates[0].make()]))}>
+        <NotebookPen size={16} /><span>Whiteboard</span></button>
       <button className="home-button primary-action" data-template="blank" disabled={busy}
         onClick={() => write(() => openNew([blank()]))}><Icon name="plus" /><span>New diagram</span></button>
       <button className="icon-button mobile-signout" title="Sign out" aria-label="Sign out"
@@ -292,7 +306,7 @@ export default function Home({ account, onSignOut, signingOut }) {
             <a className="board-link" href={sharedEditor(board.id)}>
               <span className="board-preview shared-preview"><Icon name="users" size={25} /></span>
               <span className="board-meta"><strong>{board.name}</strong>
-                <small>{board.owner ? 'Owned by you' : board.canEdit ? 'Can edit' : 'View only'} · {modifiedLabel(board.updatedAt)}</small></span>
+                <small>{isWhiteboard(board) ? 'Whiteboard · ' : ''}{board.owner ? 'Owned by you' : board.canEdit ? 'Can edit' : 'View only'} · {modifiedLabel(board.updatedAt)}</small></span>
             </a>
           </article>)}
         </div>
@@ -303,7 +317,7 @@ export default function Home({ account, onSignOut, signingOut }) {
         <div className="template-grid">{templates.map((template) => <button key={template.id} className="template-card"
           data-template={template.id} disabled={busy} onClick={() => write(() => openNew([template.make()]))}>
           <span className={'template-preview ' + (template.id === 'blank' ? 'blank-preview' : template.id)}>
-            {template.id === 'blank' ? <Icon name="plus" /> : <Preview diagram={previews.get(template.id)} />}
+            {template.id === 'blank' ? <Icon name="plus" /> : template.id === 'whiteboard' ? <NotebookPen size={28} /> : <Preview diagram={previews.get(template.id)} />}
           </span>
           <span className="template-text"><strong>{template.name}</strong><small>{template.description}</small></span>
         </button>)}</div>
@@ -342,7 +356,7 @@ export default function Home({ account, onSignOut, signingOut }) {
         </div>
       </section>
     </main>
-    <input type="file" id="home-import" ref={inputRef} accept=".json,application/json" onChange={importFile} hidden />
+    <input type="file" id="home-import" ref={inputRef} accept=".json,.excalidraw,application/json" onChange={importFile} hidden />
     <dialog className="dialog" id="home-dialog" ref={dialogRef} onClose={() => setModal(null)} aria-labelledby="home-dialog-title">
       {modal && <div className="dialog-body"><header className="dialog-title">
         <h2 id="home-dialog-title">{modal.kind === 'menu' ? modal.diagram.name : 'Rename diagram'}</h2>

@@ -299,6 +299,10 @@ export function mountEditor(publishView, account) {
 
   function openModel(id, remember = true) {
     if (!documents.has(id)) return;
+    if (documents.get(id).mode === 'whiteboard') {
+      location.assign('/editor?id=' + encodeURIComponent(id));
+      return;
+    }
     if (roomID) { location.assign('/editor?id=' + encodeURIComponent(id)); return; }
     laser.clear();
     model = documents.get(id);
@@ -321,7 +325,7 @@ export function mountEditor(publishView, account) {
     const id = models[0].id;
     const copies = structuredClone(models);
     const saved = persist(() => local.put(copies, id), copies.map((copy) => copy.id));
-    if (roomID) saved.then(() => openModel(id, false), () => {});
+    if (roomID || models[0].mode === 'whiteboard') saved.then(() => openModel(id, false), () => {});
     else openModel(id, false);
     return count;
   }

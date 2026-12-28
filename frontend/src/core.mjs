@@ -1,4 +1,6 @@
 import { normalizeText } from './rich-text.mjs';
+import { isWhiteboard, normalizeObjects } from './whiteboard-model.mjs';
+import { importExcalidraw } from './whiteboard-import.mjs';
 
 export const MAX_BYTES = 6 * 1024 * 1024;
 const DEFAULT_NODE_COLOR = '#b44c4e';
@@ -62,6 +64,10 @@ export function blank(name = 'Untitled diagram') {
     icons: [], nodes: [], edges: [], notes: [], groups: [],
     createdAt: now, updatedAt: now
   };
+}
+
+export function blankWhiteboard(name = 'Untitled whiteboard') {
+  return { ...blank(name), mode: 'whiteboard', objects: [] };
 }
 
 export function createNode(kind, x, y) {
@@ -177,6 +183,7 @@ export function normalize(input) {
     description: normalizeText(input.description, 1000), grid: input.grid !== false,
     font: BOARD_FONTS.includes(input.font) ? input.font : BOARD_FONTS[0],
     arrows: input.arrows !== false, icons, nodes, edges, groups, notes,
+    ...(isWhiteboard(input) && { mode: 'whiteboard', objects: normalizeObjects(input.objects) }),
     createdAt: trim(input.createdAt, 30) || now, updatedAt: trim(input.updatedAt, 30) || now
   };
 }
@@ -262,6 +269,11 @@ function fossilView(data, view) {
 }
 
 export function importDocuments(input) {
+  if (input?.type === 'excalidraw' && Array.isArray(input.elements)) {
+    const board = blankWhiteboard(trim(input.appState?.name, 80) || 'Imported whiteboard');
+    board.objects = importExcalidraw(input);
+    return [board];
+  }
   if (input?.format === 'diagram-ic') {
     const clean = normalize(input);
     const { id, createdAt, updatedAt } = blank();
@@ -269,7 +281,7 @@ export function importDocuments(input) {
   }
   const compact = input?._?.f === 'compact' && Array.isArray(input.i) && Array.isArray(input.v);
   const full = Array.isArray(input?.items) && Array.isArray(input?.views);
-  if (!compact && !full) throw new Error('Choose a DiagClaw or FossFLOW JSON file.');
+  if (!compact && !full) throw new Error('Choose a DiagClaw, FossFLOW, or Excalidraw file.');
   const views = bounded(compact ? input.v : input.views, 30);
   const title = trim(compact ? input.t : input.title, 70) || 'Imported diagram';
   return (views.length ? views : [null]).map((view, index) => {

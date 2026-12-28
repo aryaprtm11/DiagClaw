@@ -9,7 +9,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('diagclaw-th
 const guest = new URLSearchParams(location.search).get('guest');
 const Guest = lazy(() => import('./Guest.jsx'));
 const Home = lazy(() => import('./Home.jsx'));
-const Editor = lazy(() => import('./Editor.jsx'));
+const Editor = lazy(() => import('./BoardEditor.jsx'));
 const Auth = lazy(() => import('./Auth.jsx'));
 const mode = /^\/(login|register)\/?$/.exec(location.pathname)?.[1];
 const isEditor = /^\/editor\/?$/.test(location.pathname);
@@ -44,7 +44,7 @@ function App() {
     if (mode && account) location.replace(destination);
     else if (!mode && !account) location.replace(authLink('login', destination));
     else document.title = (mode === 'register' ? 'Create account' : mode === 'login' ? 'Sign in'
-      : isEditor ? 'Isometric Diagram Studio' : 'Workspace') + ' — DiagClaw';
+      : isEditor ? 'Board' : 'Workspace') + ' — DiagClaw';
   }, [access, account]);
 
   useEffect(() => {

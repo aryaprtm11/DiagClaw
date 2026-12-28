@@ -404,7 +404,7 @@ export default function Editor({ account, onSignOut, signingOut }) {
     <FileControls view={view} onSignOut={onSignOut} signingOut={signingOut} /><Library view={view} /><Board view={view} />
     <Properties panel={view.panel} open={view.inspectorOpen} />
     <div className="board-tooltip" id="board-tooltip" role="tooltip" hidden />
-    <input type="file" id="diagram-file" accept=".json,application/json" hidden />
+    <input type="file" id="diagram-file" accept=".json,.excalidraw,application/json" hidden />
     <input type="file" id="icon-file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden />
     <dialog className="dialog" id="dialog" aria-labelledby="dialog-title"><div id="dialog-content">
       {view.dialog && <div className="dialog-body"><header className="dialog-title"><h2 id="dialog-title">{view.dialog.title}</h2>

@@ -243,6 +243,8 @@ func validDocument(id string, raw json.RawMessage) bool {
 		metadata
 		Format  string            `json:"format"`
 		Version int               `json:"version"`
+		Mode    string            `json:"mode"`
+		Objects []json.RawMessage `json:"objects"`
 		Icons   []json.RawMessage `json:"icons"`
 		Nodes   []json.RawMessage `json:"nodes"`
 		Edges   []json.RawMessage `json:"edges"`
@@ -253,7 +255,8 @@ func validDocument(id string, raw json.RawMessage) bool {
 		value.ID == id && value.Format == "diagram-ic" && value.Version == 1 && strings.TrimSpace(value.Name) != "" &&
 		value.Icons != nil && len(value.Icons) <= 32 && value.Nodes != nil && len(value.Nodes) <= 400 &&
 		value.Edges != nil && len(value.Edges) <= 900 && value.Groups != nil && len(value.Groups) <= 80 &&
-		value.Notes != nil && len(value.Notes) <= 100
+		value.Notes != nil && len(value.Notes) <= 100 &&
+		(value.Mode != "whiteboard" || (value.Objects != nil && len(value.Objects) <= 1000))
 }
 
 func (s *storage) update(w http.ResponseWriter, r *http.Request, id string) error {

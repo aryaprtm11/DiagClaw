@@ -61,7 +61,7 @@ func newHandler(store *storage, auth *authentication, frontend fs.FS) http.Handl
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy",
-			"default-src 'self'; img-src 'self' data: blob:; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+			"default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			if err := origin.Check(r); err != nil {
 				writeFailure(w, problem(http.StatusForbidden, "Cross-origin requests are not allowed."))
