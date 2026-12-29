@@ -3,7 +3,28 @@ import test from 'node:test';
 import { blankWhiteboard, importDocuments, normalize } from './src/core.mjs';
 import { applyBoardChanges, boardChanges, boardUndo } from './src/board-changes.mjs';
 import { boardBounds, linePoints, makeObject } from './src/whiteboard-model.mjs';
-import { exportWhiteboard } from './src/whiteboard-art.mjs';
+import { exportWhiteboard, noteLayout, whiteboardArt } from './src/whiteboard-art.mjs';
+
+test('sticky notes keep paper color, centered lines and local paint references in previews and exports', () => {
+  const note = makeObject('sticky', { x: 0, y: 0 }, { text: 'One\nTwo', fill: '#ffbdd1' });
+  assert.equal(note.width, note.height);
+  assert.deepEqual(noteLayout(note).rows, ['One', 'Two']);
+  assert.ok(noteLayout(note, 'More\n'.repeat(10)).height > note.height);
+  const preview = whiteboardArt([note], { interactive: true });
+  const svg = exportWhiteboard([note]);
+  assert.match(preview, /data-object=/);
+  assert.doesNotMatch(svg, /data-object=/);
+  assert.match(svg, /fill="#ffbdd1"/);
+  assert.match(svg, /text-anchor="middle"/);
+  const paints = [...svg.matchAll(/url\(#([^)]+)\)/g)].map(match => match[1]);
+  assert.ok(paints.length > 0);
+  for (const paint of paints) {
+    assert.ok(svg.includes('id="' + paint + '"'));
+    assert.ok(!preview.includes('id="' + paint + '"'));
+  }
+  const box = makeObject('rectangle', { x: 0, y: 0 });
+  assert.doesNotMatch(exportWhiteboard([box]), /linearGradient/);
+});
 
 test('whiteboard objects merge concurrent edits and survive JSON import', () => {
   const previous = blankWhiteboard();

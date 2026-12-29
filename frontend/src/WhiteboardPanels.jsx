@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowDownToLine, ArrowUpToLine, Copy, Group, Lock, LockOpen, MessageCircle, Trash2, Ungroup } from 'lucide-react';
 import { changeAccess, ownInvite, refreshInvite } from './collaboration.mjs';
 import { GuestLink } from './BoardTools.jsx';
+import { noteColors } from './whiteboard-model.mjs';
 
 export function IconButton({ icon: Icon, label, active, ...props }) {
   return <button type="button" className="wb-icon" aria-label={label} title={label} aria-pressed={active} {...props}>
@@ -65,18 +66,20 @@ export function WhiteboardProperties({ selection, style, tool, change, editText,
   const value = selected || style;
   const locked = selection.length > 0 && selection.every(item => item.locked);
   const types = selection.length ? selection.map(item => item.type) : [tool];
+  const note = types.every(type => type === 'sticky');
   const ink = types.some(type => type !== 'image');
   const fill = types.some(type => ['select', 'frame', 'rectangle', 'ellipse', 'diamond', 'sticky', 'stencil'].includes(type));
   const labels = types.some(type => !['image', 'pen', 'highlight', 'format'].includes(type));
   return <aside className="wb-properties" aria-label="Whiteboard properties">
     <button type="button" className="wb-props-title" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {selection.length > 1 ? selection.length + ' selected' : selected ? selected.symbol?.name || selected.type : 'Tool style'} <span>{expanded ? '−' : '+'}</span>
+      {selection.length > 1 ? selection.length + ' selected' : note ? 'Sticky note' : selected ? selected.symbol?.name || selected.type : 'Tool style'} <span>{expanded ? '−' : '+'}</span>
     </button>
     {expanded && <>
       {canEdit && !locked && <>
-        {ink && <div className="wb-property"><span>Stroke</span><Swatches name="Stroke" choices={colors} value={value.stroke} change={stroke => change({ stroke })} /></div>}
-        {fill && <div className="wb-property"><span>Fill</span><Swatches name="Fill" choices={fills} value={value.fill} change={fill => change({ fill })} /></div>}
-        {ink && <label className="wb-property wb-property-row">Width
+        {note && <div className="wb-property"><span>Paper</span><Swatches name="Paper" choices={[...new Set([...noteColors, '#ffffff', 'none', value.fill])]} value={value.fill} change={fill => change({ fill })} /></div>}
+        {ink && <div className="wb-property"><span>{note ? 'Text' : 'Stroke'}</span><Swatches name={note ? 'Text' : 'Stroke'} choices={colors} value={value.stroke} change={stroke => change({ stroke })} /></div>}
+        {fill && !note && <div className="wb-property"><span>Fill</span><Swatches name="Fill" choices={fills} value={value.fill} change={fill => change({ fill })} /></div>}
+        {ink && (!note || value.dashed || value.fill === 'none') && <label className="wb-property wb-property-row">Width
           <select value={value.strokeWidth} onChange={e => change({ strokeWidth: Number(e.target.value) })}>
             {[...new Set([1, 2, 3, 5, 8, 12, 19, value.strokeWidth])].sort((a,b) => a-b).map(width => <option key={width} value={width}>{width} px</option>)}
           </select>

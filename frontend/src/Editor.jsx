@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { arrowSize, BOARD_FONTS, componentAsset, componentScale, MAX_ARROW_SIZE, MIN_ARROW_SIZE, MAX_COMPONENT_SCALE, MIN_COMPONENT_SCALE, MAX_SUBTITLE } from './core.mjs';
 import { Icon } from './Icon.jsx';
+import BoardMenu from './BoardMenu.jsx';
 import { mountEditor } from './editor-controller.jsx';
 import { changeAccess } from './collaboration.mjs';
 import { RichField } from './RichField.jsx';
@@ -17,7 +18,7 @@ const peerColor = (index) => cursorColors[index] ?? `hsl(${(index * 137.508) % 3
 
 import { deviceFields, statuses, ports, MAX_SERVICES, MAX_SERVICE_NAME, serviceNames } from './core.mjs';
 import ThemeButton from './ThemeButton.jsx';
-import { Presentation, History, TableProperties, Lock, LockOpen, MessageCircle, FolderOpen, ArrowLeft, ScanEye } from 'lucide-react';
+import { Ellipsis, Presentation, History, TableProperties, Lock, LockOpen, MessageCircle, FolderOpen, ArrowLeft, ScanEye } from 'lucide-react';
 
 function initials(name) {
   const words = name.trim().split(/\s+/);
@@ -94,39 +95,44 @@ function ToolButton({ icon, label, title = label, tool, action, pressed, disable
 }
 
 function FileControls({ view, onSignOut, signingOut }) {
-  const collaborationLabel = view.shared ? (view.self?.role === 'owner' ? 'Invite' : 'Shared board') : 'Collaborate';
+  const collaborationLabel = view.shared ? (view.self?.role === 'owner' ? 'Invite' : 'Shared board') : 'Share';
   return <>
     <header className="topbar" aria-label="Diagram">
       <div className="document-control board-dock">
         <a className="brand-mark" href="/" aria-label="DiagClaw home" data-tooltip="Back to workspace"><img src="/logo.jpeg" alt="" /></a>
         <button className="document-title" id="diagram-title" data-action="rename" data-tooltip="Rename diagram">{view.title}</button>
-        <button className="icon-button" id="board-menu-toggle" popoverTarget="board-menu" data-tooltip="Diagram actions" aria-label="Diagram actions"><Icon name="chevron-down" /></button>
+        <button className="icon-button" id="board-menu-toggle" popoverTarget="board-menu" data-tooltip="Diagram actions" aria-label="Diagram actions"><Ellipsis /></button>
       </div>
-      <div className="header-actions">
+      <div className="header-actions board-dock">
         {view.shared ? <>
           <span className="visually-hidden" id="save-status" role="status" title={view.saving}>{view.saving}</span>
           {!view.roomLoading && !view.roomError && <BoardPresence view={view} />}
-        </> : <span className={'save-status board-dock' + (view.pending ? ' pending' : '') + (view.failed ? ' error' : '')}
-          id="save-status" role="status" title={view.saving}><span className="offline-dot" /><span className="save-text">{view.saving}</span></span>}
-        <button className="button board-collaborate" data-action="collaborate" aria-label={collaborationLabel} data-tooltip={view.shared ? 'People and access' : 'Collaborate on this board'}
-          disabled={view.roomLoading || Boolean(view.roomError)}><Icon name="users" /><span className="action-text">{collaborationLabel}</span></button>
-        <button className="button button-primary board-export" data-action="export" data-tooltip="Export diagram" aria-label="Export diagram">
-          <Icon name="download" /><span className="action-text">Export</span></button>
-        <button className="icon-button board-dock panel-button" data-action="toggle-inspector" data-tooltip="Toggle properties"
+        </> : <span className={'save-status' + (view.pending ? ' pending' : '') + (view.failed ? ' error' : '')}
+          id="save-status" role="status" title={view.saving}><span className="offline-dot" /><span className={view.failed || view.pending ? 'save-text' : 'visually-hidden'}>{view.saving}</span></span>}
+        <button className="icon-button board-export" data-action="export" data-tooltip="Export diagram" aria-label="Export diagram">
+          <Icon name="download" /></button>
+        <button className="icon-button panel-button" data-action="toggle-inspector" data-tooltip="Toggle properties"
           aria-label="Toggle properties" aria-controls="inspector" aria-expanded={view.inspectorOpen}><Icon name="sliders" /></button>
+        <button className="button button-primary board-collaborate" data-action="collaborate" aria-label={collaborationLabel} data-tooltip={view.shared ? 'People and access' : 'Collaborate on this board'}
+          disabled={view.roomLoading || Boolean(view.roomError)}><Icon name="users" /><span className="action-text">{collaborationLabel}</span></button>
       </div>
     </header>
-    <div className="board-menu" id="board-menu" popover="auto" aria-label="Diagram actions">
-      {[['new', 'plus', 'New diagram'], ['import', 'upload', 'Import JSON'],
-        ['browse-layers', 'layers', 'Layers'], ['cloud', 'cloud', 'Server storage'],
-        ['help', 'help', 'Keyboard shortcuts']].filter(([action]) => !view.shared || action !== 'cloud').map(([action, icon, label]) => <button key={action}
-          className="board-menu-item" data-action={action}><Icon name={icon} />{label}</button>)}
-      <button className="board-menu-item" data-action="inventory"><TableProperties/>Device inventory</button>
+    <BoardMenu id="board-menu" label="Diagram actions" boardActions={<>
+      <button className="board-menu-item" data-action="new" aria-haspopup="dialog"><Icon name="plus"/>New diagram</button>
+      <button className="board-menu-item" data-action="import"><Icon name="upload"/>Import JSON</button>
+      <button className="board-menu-item" data-action="export"><Icon name="download"/>Export</button>
+      <hr/>
+      {!view.shared && <button className="board-menu-item" data-action="cloud"><Icon name="cloud"/>Server storage</button>}
       <button className="board-menu-item" data-action="timeline"><History/>History &amp; activity</button>
+    </>}>
+      <button className="board-menu-item" data-action="browse-layers"><Icon name="layers"/>Layers</button>
+      <button className="board-menu-item" data-action="inventory"><TableProperties/>Device inventory</button>
       <button className="board-menu-item" data-action="present"><Presentation/>Present</button>
+      <hr/>
+      <button className="board-menu-item" data-action="help"><Icon name="help"/>Keyboard shortcuts</button>
       <ThemeButton menu />
       <button className="board-menu-item" disabled={signingOut} onClick={onSignOut}><Icon name="sign-out" /> Sign out</button>
-    </div>
+    </BoardMenu>
   </>;
 }
 
@@ -359,7 +365,7 @@ function Board({ view }) {
       {tool('laser', 'laser', 'Laser pointer', 'Laser pointer (K)')}
     </div>
     <div className="canvas-empty" id="canvas-empty" hidden={!view.empty}>
-      {view.readOnly ? <strong>This board is empty</strong> : <><strong>Start your diagram</strong><button className="button button-primary" data-action="open-components"><Icon name="plus" />Add a component</button></>}
+      {view.readOnly ? <strong>This board is empty</strong> : <button className="button button-secondary" data-action="open-components"><Icon name="plus" />Add a component</button>}
     </div>
     {(view.roomLoading || view.roomError) && <div className="canvas-empty shared-board-message">
       <strong>{view.roomError ? 'Unable to open this shared board' : 'Connecting to shared board…'}</strong>

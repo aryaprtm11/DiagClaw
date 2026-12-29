@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Download, Expand, Layers, Minus, Plus, Scan, Search, Timer, Users, X } from 'lucide-react';
+import { Check, Download, Ellipsis, Expand, FileJson, FileText, History, Image, Keyboard, LogOut, Minus, Play, Plus, Scan, Search,
+  SlidersHorizontal, Timer, Users, X } from 'lucide-react';
 import ThemeButton from './ThemeButton.jsx';
+import BoardTypeChoices from './BoardTypeChoices.jsx';
+import BoardMenu from './BoardMenu.jsx';
+import { local } from './storage.mjs';
 import { Comments, Timeline } from './BoardTools.jsx';
 import { MAX_BYTES } from './core.mjs';
 import { createSharedBoard, sharedEditor } from './collaboration.mjs';
 import { createLaserPointer } from './laser-pointer.mjs';
 import { boardBounds, boxTypes, isWhiteboard, linePoints, makeObject, MAX_OBJECTS, normalizeObjects,
-  objectBounds, removeWhiteboardObjects, signed, sortedObjects } from './whiteboard-model.mjs';
-import { whiteboardArt } from './whiteboard-art.mjs';
+  noteColors, objectBounds, removeWhiteboardObjects, signed, sortedObjects } from './whiteboard-model.mjs';
+import { noteLayout, whiteboardArt } from './whiteboard-art.mjs';
 import { useWhiteboard } from './useWhiteboard.mjs';
 import { selectedGroup, useWhiteboardInteractions } from './whiteboard-interactions.mjs';
 import { IconButton, WhiteboardProperties, WhiteboardShare } from './WhiteboardPanels.jsx';
@@ -31,6 +35,31 @@ const toolNames = { pen: 'Draw freely', frame: 'Drag a frame around your work', 
   'partial-eraser': 'Erase part of a pen or highlighter stroke', lasso: 'Draw a loop around objects to select them',
   smart: 'Sketch an ellipse, rectangle, diamond or line' };
 
+function editedHeight(item, text) {
+  if (item.type === 'sticky') return noteLayout(item, text).height;
+  const lines = text.split('\n').reduce((count, line) => count + Math.max(1,
+    Math.ceil(line.length * item.fontSize * .64 / Math.max(16, item.width - 22))), 0);
+  return Math.max(item.height, lines * item.fontSize * 1.28 + 21);
+}
+
+function NoteEditor({ item, camera, size, input }) {
+  const zoom = Math.max(13 / item.fontSize, Math.min(64 / item.fontSize, camera.zoom));
+  const width = Math.min(size.width - 16, Math.max(120, item.width * zoom));
+  const layout = noteLayout({ ...item, width: width / zoom }, input.value);
+  const height = Math.min(size.height - 32, layout.height * zoom);
+  const left = (item.x - camera.x) * camera.zoom + size.width / 2;
+  const top = (item.y - camera.y) * camera.zoom + size.height / 2;
+  const markup = useMemo(() => whiteboardArt([{ ...item, text: '', x: 0, y: 0,
+    width: width / zoom, height: height / zoom }]), [item, width, height, zoom]);
+  return <div className="wb-note-editor" style={{ width, height,
+    left: Math.max(8, Math.min(size.width - width - 8, left)), top: Math.max(8, Math.min(size.height - height - 16, top)) }}>
+    <svg aria-hidden="true" className="wb-art" viewBox={`0 0 ${width / zoom} ${height / zoom}`} dangerouslySetInnerHTML={{ __html: markup }}/>
+    <textarea {...input} style={{ fontSize: item.fontSize * zoom, fontWeight: item.bold ? 700 : 400,
+      color: item.fill === 'none' && item.stroke === defaultStyle.stroke ? 'var(--wb-ink)' : item.stroke,
+      paddingInline: layout.padding * zoom, paddingBlock: Math.max(0, Math.floor((height - layout.content * zoom) / 2)) }}/>
+  </div>;
+}
+
 export default function Whiteboard({ initial, room, account, onSignOut, signingOut }) {
   const canvas = useRef(null);
   const studio = useRef(null);
@@ -49,14 +78,15 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
   const armedShape = shapeChoice && (tool === 'stencil' || tool === 'stencil-image' || shapeChoice.native === tool || shapeChoice.line?.type === tool)
     ? shapeChoice : null;
   const [style, setStyle] = useState(defaultStyle);
+  const [noteStyle, setNoteStyle] = useState({ ...defaultStyle, fill: noteColors[0] });
   const [penStyle, setPenStyle] = useState(defaultStyle);
   const [highlightStyle, setHighlightStyle] = useState({ ...defaultStyle, stroke: '#e9ae32', opacity: .42, strokeWidth: 19 });
   const [eraserSize, setEraserSize] = useState(22);
-  const activeStyle = tool === 'highlight' ? highlightStyle : penTools.includes(tool) ? penStyle : style;
+  const activeStyle = tool === 'sticky' ? noteStyle : tool === 'highlight' ? highlightStyle : penTools.includes(tool) ? penStyle : style;
   const [selection, setSelection] = useState(new Set());
   const [space, setSpace] = useState(false);
   const [snap, setSnap] = useState(false);
-  const [propertyPanel, setPropertyPanel] = useState(() => !matchMedia('(max-width: 720px)').matches);
+  const [propertyPanel, setPropertyPanel] = useState(null);
   const [layerPanel, setLayerPanel] = useState(false);
   const [map, setMap] = useState(false);
   const [search, setSearch] = useState('');
@@ -77,6 +107,7 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
   const workshop = useWorkshop(board?.id, room, notify);
   const objects = board?.objects || [];
   const chosen = objects.filter(item => selection.has(item.id));
+  const showProperties = propertyPanel ?? (tool === 'select' && chosen.length > 0 && size.width > 720);
   const frames = sortedObjects(objects).filter(item => item.type === 'frame');
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
@@ -133,16 +164,10 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
         const target = draft.objects.find(object => object.id === item.id);
         if (!target || target.locked) return;
         target.text = text;
-        if (['text', 'sticky'].includes(target.type) && text) {
-          const lines = text.split('\n').reduce((count, line) => count + Math.max(1,
-            Math.ceil(line.length * target.fontSize * .64 / Math.max(16, target.width - 22))), 0);
-          target.height = Math.max(target.height, lines * target.fontSize * 1.28 + 21);
-        }
+        if (['text', 'sticky'].includes(target.type) && text) target.height = editedHeight(target, text);
       }, 'Edit text');
     } else if (text || item.type === 'sticky') {
-      const lines = text.split('\n').reduce((count, line) => count + Math.max(1,
-        Math.ceil(line.length * item.fontSize * .64 / Math.max(16, item.width - 22))), 0);
-      const height = Math.max(item.height, lines * item.fontSize * 1.28 + 21);
+      const height = editedHeight(item, text);
       addObjects([{ ...item, text, height }], true, 'Add ' + item.type);
     }
   }
@@ -151,6 +176,7 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
     tool, setTool, shapeChoice: armedShape, space, canEdit: canEdit && !presenting && Boolean(board), snapEnabled: snap, style: activeStyle,
     eraserSize, notify, commit, addObjects, nextOrder, startText, laser, live, stopFollow: () => setFollowing('') });
 
+  const editingNote = editing?.item.type === 'sticky' ? editing.item : null;
   const artwork = useMemo(() => {
     const preview = interactions.preview;
     const display = objects.flatMap(item => {
@@ -161,8 +187,9 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
       return [preview?.patches?.has(item.id) ? { ...item, ...preview.patches.get(item.id) } : item];
     });
     if (preview?.add) display.push(preview.add);
-    return { display, markup: whiteboardArt(display, { interactive: true }) };
-  }, [objects, interactions.preview]);
+    const visible = editingNote ? display.filter(item => item.id !== editingNote.id) : display;
+    return { display, markup: whiteboardArt(visible, { interactive: true, all: display }) };
+  }, [objects, interactions.preview, editingNote]);
   const dimensions = useMemo(() => new Map(artwork.display.map(item => [item.id, item])), [artwork]);
   const frame = activeFrame >= 0 ? frames[activeFrame] : null;
 
@@ -242,11 +269,19 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
 
   function changeSelection(patch, summary = 'Change style', includeLocked = false) {
     return commit(draft => {
-      draft.objects = draft.objects.map(item => selection.has(item.id) && (includeLocked || !item.locked) ? { ...item, ...patch } : item);
+      draft.objects = draft.objects.map(item => {
+        if (!selection.has(item.id) || (!includeLocked && item.locked)) return item;
+        const updated = { ...item, ...patch };
+        if (updated.type === 'sticky' && updated.text && ('fontSize' in patch || 'bold' in patch)) {
+          updated.height = noteLayout(updated).height;
+        }
+        return updated;
+      });
     }, summary);
   }
   function changeStyle(patch) {
     if (chosen.length && tool === 'select') changeSelection(patch);
+    else if (tool === 'sticky') setNoteStyle(prev => ({ ...prev, ...patch }));
     else if (tool === 'highlight') setHighlightStyle(prev => ({ ...prev, ...patch }));
     else if (penTools.includes(tool)) setPenStyle(prev => ({ ...prev, ...patch }));
     else setStyle(prev => ({ ...prev, ...patch }));
@@ -402,6 +437,19 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
     try { location.assign(sharedEditor(await createSharedBoard(current.current))); }
     catch (error) { setCreating(false); notify(error.message); }
   }
+  async function createDiagram(diagram) {
+    if (creating) return;
+    setCreating(true);
+    try {
+      await local.put([diagram], diagram.id);
+      closeModal();
+      location.assign('/editor?id=' + encodeURIComponent(diagram.id));
+    } catch (error) {
+      setCreating(false);
+      closeModal();
+      notify(error.message || 'Could not create the diagram.');
+    }
+  }
   async function download(format) {
     try {
       const { renderWhiteboardExport } = await import('./whiteboard-export.mjs');
@@ -438,7 +486,7 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
     if (!board) return;
     function handleKey(event) {
       const tag = event.target;
-      if (modal || tag.closest('input,textarea,select,[contenteditable]')) return;
+      if (modal || document.getElementById('wb-menu')?.matches(':popover-open') || tag.closest('input,textarea,select,[contenteditable]')) return;
       const key = event.key.toLowerCase();
       const mod = event.ctrlKey || event.metaKey;
       if (key === 'escape') {
@@ -530,13 +578,22 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
   const transform = `translate(${size.width / 2} ${size.height / 2}) scale(${camera.zoom}) translate(${-camera.x} ${-camera.y})`;
   const editorTarget = editing?.item;
   const rect = editorTarget && objectBounds(editorTarget, dimensions);
+  const textInput = editing && {
+    ref: editingElement, 'aria-label': 'Edit object text', placeholder: 'Write here…', maxLength: 1600, value: editing.value,
+    onChange: event => setEditing({ ...editing, value: event.target.value }),
+    onBlur: event => finishText(event.target.value),
+    onKeyDown: event => {
+      if (event.key === 'Escape') { event.stopPropagation(); setEditing(null); }
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') event.currentTarget.blur();
+    }
+  };
+  const saved = status === 'Saved locally' || status === 'Synced';
 
   return <div className={'whiteboard-studio' + (presenting ? ' wb-presenting' : '')} ref={studio}>
     <header className="wb-header">
       <div className="wb-document">
         <a href="/" title="Back to workspace" aria-label="Back to workspace"><img src="/logo.jpeg" alt="" /></a>
         <div className="wb-title">
-          <small>Whiteboard</small>
           {board && <input key={board.id + board.name} aria-label="Whiteboard name" defaultValue={board.name} readOnly={!canEdit}
             maxLength={80} onBlur={event => {
               if (!canEdit) return;
@@ -545,25 +602,33 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
               commit(draft => { draft.name = name; }, 'Rename whiteboard');
             }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />}
         </div>
+        <button className="wb-icon" popoverTarget="wb-menu" aria-label="Whiteboard menu" title="Whiteboard menu"><Ellipsis size={19}/></button>
       </div>
+      <BoardMenu id="wb-menu" label="Board actions" boardActions={<>
+        <button className="board-menu-item" onClick={() => setModal('create')} disabled={creating || !board}><Plus/>New diagram</button>
+        <button className="board-menu-item" onClick={() => setModal('export')} disabled={!board}><Download/>Export</button>
+        <hr/>
+        <button className="board-menu-item" onClick={() => setModal('history')} disabled={!board}><History/>History &amp; activity</button>
+      </>}>
+        <button className="board-menu-item" onClick={() => setModal('workshop')} disabled={!board}><Timer/>Workshop</button>
+        <button className="board-menu-item" onClick={() => setModal('view')} disabled={!board}><SlidersHorizontal/>Canvas settings</button>
+        <hr/>
+        <button className="board-menu-item" onClick={() => setModal('help')}><Keyboard/>Keyboard shortcuts</button>
+        <ThemeButton menu />
+        <hr/>
+        <button className="board-menu-item" onClick={onSignOut} disabled={signingOut}><LogOut/>Sign out</button>
+      </BoardMenu>
       <div className="wb-header-actions">
-        <span className="wb-status" aria-live="polite">{room && !canEdit && self ? 'View only · ' : ''}{status}</span>
+        <span className={'wb-status' + (saved && !(room && !canEdit && self) ? ' wb-saved' : '')} aria-live="polite" title={status}>
+          {room && !canEdit && self && <span>View only</span>}
+          {saved && <Check size={16} aria-hidden="true"/>}
+          <span className={saved ? 'visually-hidden' : undefined}>{status}</span>
+        </span>
         {workshop.state.timerEnds > 0 && <button className="button button-secondary wb-clock" title="Workshop timer"
           onClick={() => setModal('workshop')}><Timer size={15}/>{workshop.clock}</button>}
-        <button className="button button-secondary wb-labeled" onClick={() => setModal('share')} disabled={!board}><Users size={17}/><span>Share</span></button>
-        <button className="button button-primary wb-labeled" onClick={() => setModal('export')} disabled={!board}><Download size={17}/><span>Export</span></button>
-        <details className="wb-more">
-          <summary className="wb-icon" aria-label="Whiteboard menu" title="Whiteboard menu"><ChevronDown size={18}/></summary>
-          <div onClick={event => { if (event.target.closest('button')) event.currentTarget.parentElement.open = false; }}>
-            <button onClick={() => setModal('history')} disabled={!board}>History &amp; activity</button>
-            <button onClick={present} disabled={!board}>Present</button>
-            <button onClick={() => setModal('view')} disabled={!board}>Canvas settings</button>
-            <button onClick={() => setModal('workshop')} disabled={!board}>Workshop</button>
-            <button onClick={() => setModal('help')}>Keyboard shortcuts</button>
-            <ThemeButton menu />
-            <button onClick={onSignOut} disabled={signingOut}>Sign out</button>
-          </div>
-        </details>
+        <IconButton icon={Download} label="Export" onClick={() => setModal('export')} disabled={!board} />
+        <IconButton icon={Play} label="Present" onClick={present} disabled={!board} />
+        <button className="button button-primary wb-labeled" aria-label="Share" title="Share" onClick={() => setModal('share')} disabled={!board}><Users size={17}/><span>Share</span></button>
       </div>
     </header>
 
@@ -587,7 +652,7 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
           <g className="wb-art" dangerouslySetInnerHTML={{ __html: artwork.markup }}/>
           {!presenting && (tool === 'select' || tool === 'lasso') && [...selection].map(id => {
             const item = dimensions.get(id);
-            if (!item) return null;
+            if (!item || id === editingNote?.id) return null;
             const box = objectBounds(item, dimensions);
             const gap = 4 / camera.zoom;
             const endpoints = ['arrow', 'line'].includes(item.type) ? linePoints(item, dimensions) : [];
@@ -621,27 +686,20 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
           </g>)}
         </g>
       </svg>
-      {!objects.length && !editing && !presenting &&
-        <div className="wb-empty">{board ? <><strong>Start with an idea</strong><span>Draw, drop an image, or add a sticky note.</span></> : 'Opening whiteboard…'}</div>}
-      {editing && rect && <textarea ref={editingElement} className="wb-edit-text"
+      {!board && <div className="wb-empty">Opening whiteboard…</div>}
+      {editingNote ? <NoteEditor item={editingNote} camera={camera} size={size} input={textInput} />
+        : editing && rect && <textarea {...textInput} className="wb-edit-text"
         style={{ left: Math.max(8, Math.min(size.width - 145, (rect.x - camera.x) * camera.zoom + size.width / 2)),
           top: Math.max(8, Math.min(size.height - 76, (rect.y - camera.y) * camera.zoom + size.height / 2)),
           width: Math.max(137, Math.min(size.width - 16, rect.width * camera.zoom)),
-          minHeight: Math.max(68, Math.min(230, rect.height * camera.zoom)), fontSize: Math.max(13, editorTarget.fontSize * camera.zoom) }}
-        aria-label="Edit object text" placeholder="Write here…" maxLength={1600} value={editing.value}
-        onChange={event => setEditing({ ...editing, value: event.target.value })}
-        onBlur={event => finishText(event.target.value)}
-        onKeyDown={event => {
-          if (event.key === 'Escape') { event.stopPropagation(); setEditing(null); }
-          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') event.currentTarget.blur();
-        }}/>}
+          minHeight: Math.max(68, Math.min(230, rect.height * camera.zoom)), fontSize: Math.max(13, editorTarget.fontSize * camera.zoom) }}/>}
     </main>
     {!presenting && <WhiteboardToolbar tool={tool} shapeChoice={armedShape} choose={updateTool} addFormat={addFormat} canEdit={canEdit} ready={Boolean(board)}
       canUndo={history.current.undo.length > 0} canRedo={history.current.redo.length > 0}
       undo={() => step()} redo={() => step(true)} brush={activeStyle} setBrush={changeStyle}
       eraserSize={eraserSize} setEraserSize={setEraserSize} />}
     {!presenting && toolTip && <div className="wb-tip">{toolTip}</div>}
-    {!presenting && propertyPanel && board && !freehandTools.includes(tool) && (canEdit || chosen.length > 0) &&
+    {!presenting && showProperties && board && !freehandTools.includes(tool) && (canEdit || chosen.length > 0) &&
       <WhiteboardProperties selection={tool === 'select' ? chosen : []} style={activeStyle} tool={tool} change={changeStyle} editText={startText}
         canEdit={canEdit} remove={remove} duplicate={() => cloneItems(chosen)} align={alignSelection}
         group={() => changeSelection({ group: crypto.randomUUID() }, 'Group objects')}
@@ -683,7 +741,7 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
       </div>
       <div className="wb-control-group">
         <IconButton icon={Search} label="Layers & search" active={layerPanel} onClick={() => setLayerPanel(!layerPanel)}/>
-        <IconButton icon={Layers} label="Properties" active={propertyPanel} onClick={() => setPropertyPanel(!propertyPanel)}/>
+        <IconButton icon={SlidersHorizontal} label="Properties" active={showProperties} onClick={() => setPropertyPanel(!showProperties)}/>
       </div>
     </footer>}
     {presenting && <div className="wb-presentation">
@@ -703,9 +761,10 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
       {modal && <div className="dialog-body">
         <header className="dialog-title"><h2 id="wb-dialog-title">{{ share: 'Share whiteboard', history: 'History & activity',
           export: 'Export whiteboard', help: 'Keyboard shortcuts', view: 'Canvas settings', workshop: 'Workshop',
-          'shape-library': 'Shape Library' }[modal] || modal.name}</h2>
+          create: 'New diagram', 'shape-library': 'Shape Library' }[modal] || modal.name}</h2>
           <IconButton icon={X} label="Close dialog" onClick={closeModal}/>
         </header>
+        {modal === 'create' && <BoardTypeChoices onChoose={createDiagram} disabled={creating} />}
         {modal === 'shape-library' && <WhiteboardShapeLibrary select={armShape} accountId={account?.id} />}
         {modal === 'share' && <WhiteboardShare room={room} ready={Boolean(board) && !creating}
           peers={peers} self={self} create={share} follow={peer => {
@@ -719,24 +778,25 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
             }
           }}/>}
         {modal === 'export' && <div className="wb-dialog-form">
-          {chosen.length > 0 && <label><input type="checkbox" checked={selectionOnly} onChange={e => setSelectionOnly(e.target.checked)}/> Export selected objects only (images and PDF)</label>}
-          <div className="tool-row">{['png', 'svg', 'pdf', 'json'].map(type =>
-            <button key={type} onClick={async () => { await download(type); if (dialog.current.open) dialog.current.close(); }}>
-              {type.toUpperCase()}</button>)}</div>
+          {chosen.length > 0 && <label className="toggle-row">Selection only (images and PDF)<input className="toggle" type="checkbox" checked={selectionOnly} onChange={e => setSelectionOnly(e.target.checked)}/></label>}
+          <div>{[['png', 'Image', Image], ['svg', 'Vector image', Image], ['pdf', 'Document', FileText], ['json', 'Editable board', FileJson]].map(([type, label, FileIcon]) =>
+            <button className="menu-choice" key={type} aria-label={type.toUpperCase()} onClick={async () => { await download(type); if (dialog.current.open) dialog.current.close(); }}>
+              <FileIcon/>{label}<small>{type.toUpperCase()}</small></button>)}</div>
         </div>}
-        {modal === 'help' && <div className="wb-dialog-form">
-          <p>Drag the canvas with Space, the pan tool, or the right mouse button. Hold Shift to add objects to your selection or constrain a shape.</p>
-          <p>Press P for pen, M for highlighter, S for smart shapes, E for object eraser, Shift + E for partial eraser, and Q for lasso.</p>
-          <p>Press Shift + S to open the Shape Library.</p>
-          <p>Double-click an object to edit its text. Press 0 to fit all content and / to search layers. Use Ctrl or ⌘ with G to group and D to duplicate.</p>
-        </div>}
+        {modal === 'help' && <dl className="shortcuts">
+          {Object.entries({ Pan: 'Space + drag / Right-drag', 'Add to selection': 'Shift + click', 'Constrain shape': 'Shift + drag',
+            'Edit text': 'Double-click', 'Shape Library': 'Shift + S', Pen: 'P', Highlighter: 'M', 'Smart shapes': 'S',
+            Eraser: 'E', 'Partial eraser': 'Shift + E', Lasso: 'Q', 'Fit board': '0', 'Search layers': '/',
+            Group: 'Ctrl / ⌘ + G', Duplicate: 'Ctrl / ⌘ + D' }).map(([label, key]) =>
+            <div className="shortcut-row" key={label}><dt>{label}</dt><dd><kbd>{key}</kbd></dd></div>)}
+        </dl>}
         {modal === 'view' && <div className="wb-dialog-form">
-          <label><input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)}/> Snap to grid</label>
-          <label><input type="checkbox" checked={Boolean(board?.grid)} disabled={!canEdit} onChange={event => {
+          <label className="toggle-row">Snap to grid<input className="toggle" type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)}/></label>
+          <label className="toggle-row">Dot grid<input className="toggle" type="checkbox" checked={Boolean(board?.grid)} disabled={!canEdit} onChange={event => {
             const value = event.target.checked;
             commit(draft => { draft.grid = value; }, 'Change grid visibility');
-          }}/> Dot grid</label>
-          <label><input type="checkbox" checked={map} onChange={event => setMap(event.target.checked)}/> Minimap</label>
+          }}/></label>
+          <label className="toggle-row">Minimap<input className="toggle" type="checkbox" checked={map} onChange={event => setMap(event.target.checked)}/></label>
         </div>}
         {modal === 'workshop' && <WhiteboardWorkshop room={room} workshop={workshop} objects={objects}
           canEdit={canEdit} locate={item => { dialog.current.close(); centerObject(item); }} />}

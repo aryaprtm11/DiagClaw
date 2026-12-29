@@ -19,7 +19,6 @@
 [data-theme="dark"] .group-label { fill:#fff; }
 [data-theme="dark"] .button-primary:hover { background:#b03944; }
 [data-theme="dark"] #iso-grid { color:#babac4; }
-.board-menu { max-height:calc(100dvh - 90px); overflow:auto; }
 .layer-tools,.tool-row,.scene-nav,.guest header {
   display:flex; gap:6px; flex-wrap:wrap; align-items:center;
 }

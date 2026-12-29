@@ -3,6 +3,7 @@ import { arrowSize, blank, color, componentAsset, componentScale, createNode, DE
 import { artwork, boardFont, bounds, captionsFor, illustrationDefinitions, resizeHandles, resizeItem, svgFile } from './graphics.mjs';
 import { cloudRequest, local } from './storage.mjs';
 import { Icon } from './Icon.jsx';
+import BoardTypeChoices from './BoardTypeChoices.jsx';
 import { applyBoardChanges, boardChanges, boardUndo } from './board-changes.mjs';
 import { connectSharedBoard, createSharedBoard, openSharedBoard, ownInvite, refreshInvite, sharedEditor } from './collaboration.mjs';
 import { createLaserPointer } from './laser-pointer.mjs';
@@ -1484,7 +1485,10 @@ export function mountEditor(publishView, account) {
       try { await navigator.clipboard.writeText(input.value); notify('Invite link copied.'); }
       catch { input.select(); notify('Copy the selected link.'); }
     },
-    new: () => addDocuments([blank()]),
+    new: () => modal('New diagram', <BoardTypeChoices onChoose={(diagram) => {
+      dialog.close();
+      addDocuments([diagram]);
+    }} />),
     rename: () => { select(null, null); showInspector(true); $('[data-field="name"]')?.select(); },
     duplicate: () => {
       const [copy] = importDocuments(model);
@@ -1569,7 +1573,6 @@ export function mountEditor(publishView, account) {
     if (!button) return;
     const data = button.dataset;
     try {
-      if (boardMenu.contains(button) && boardMenu.matches(':popover-open')) boardMenu.hidePopover();
       if (data.follow) {
         following = data.follow;
         render({following:peers.find(p=>p.userId===following)?.name});

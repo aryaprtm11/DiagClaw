@@ -83,6 +83,25 @@ Klik komponen di kanvas atau di **Layers** untuk menampilkannya paling depan sel
 
 Semua peserta perlu memakai alamat server DiagClaw yang sama dan dapat dijangkau dari perangkat masing-masing. Fitur ini memakai login DiagClaw. Kursor dan daftar peserta aktif dikirim langsung oleh satu proses backend. Jalankan satu instans backend agar semua peserta menerima perubahan dan kursor secara langsung.
 
+## Lupa kata sandi
+
+Pilih **Forgot password?** pada halaman login, masukkan alamat email akun, lalu buka tautan dari DiagClaw. Masukkan kata sandi baru dua kali dan masuk kembali. Tautan hanya berlaku sekali selama 15 menit. Permintaan baru menggantikan tautan sebelumnya. Jika halaman reset dimuat ulang, buka lagi tautan asli di email.
+
+Untuk mengaktifkan email reset, isi **Environment variables** pada stack Portainer dan deploy image yang sudah memuat fitur ini. Untuk pengembangan tanpa Docker, atur variabel yang sama di lingkungan proses Go.
+
+```dotenv
+DIAGCLAW_PUBLIC_URL=https://diagclaw.example.com
+DIAGCLAW_SMTP_HOST=smtp.example.com
+DIAGCLAW_SMTP_PORT=587
+DIAGCLAW_SMTP_FROM=noreply@example.com
+DIAGCLAW_SMTP_USER=noreply@example.com
+DIAGCLAW_SMTP_PASSWORD=<kata-sandi-SMTP>
+```
+
+Ganti contoh dengan domain aplikasi tanpa path dan data penyedia SMTP. Simpan kata sandi di konfigurasi server dan jangan masukkan ke Git. Gunakan port 587 untuk STARTTLS atau 465 untuk TLS langsung. Isikan alamat pengirim tanpa nama tampilan. Jika relay menerima email tanpa autentikasi, kosongkan kedua variabel pengguna dan kata sandi. Untuk pengujian lokal dengan penampung email tanpa TLS, gunakan `DIAGCLAW_PUBLIC_URL=http://127.0.0.1:4173`, `DIAGCLAW_SMTP_HOST=127.0.0.1` dan port penampung pada host yang sama dengan Go.
+
+Tanpa konfigurasi SMTP, login dan pendaftaran tetap berjalan. Jika email tidak sampai, periksa folder spam dan log backend untuk kegagalan pengiriman. Penggantian kata sandi mencabut semua sesi server untuk akun tersebut. Draft lokal tetap tersimpan di browser dan sesi offline di perangkat lain dapat bertahan hingga kedaluwarsa atau sampai sesi diperiksa lagi secara online.
+
 ## PostgreSQL
 
 Docker Compose menjalankan DiagClaw dan PostgreSQL. Buka [DiagClaw](http://127.0.0.1:4173/) setelah kedua layanan siap.

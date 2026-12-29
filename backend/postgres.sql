@@ -10,6 +10,10 @@ CREATE TABLE IF NOT EXISTS diagclaw_accounts (
     password_hash BYTEA NOT NULL
 );
 
+ALTER TABLE diagclaw_accounts ADD COLUMN IF NOT EXISTS reset_hash TEXT;
+ALTER TABLE diagclaw_accounts ADD COLUMN IF NOT EXISTS reset_expires TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS diagclaw_reset_hash ON diagclaw_accounts (reset_hash) WHERE reset_hash IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS diagclaw_sessions (
     token_hash TEXT PRIMARY KEY,
     account_id TEXT NOT NULL REFERENCES diagclaw_accounts (id),

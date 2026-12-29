@@ -382,11 +382,11 @@ export function useWhiteboardInteractions(options) {
       }
       if (['arrow', 'line'].includes(item.type) && !g.moved) return;
       if (!g.moved && boxTypes.includes(item.type)) {
-        const sizes = { text: [240, 64], sticky: [184, 130], frame: [560, 350] };
+        const sizes = { text: [240, 64], frame: [560, 350] };
         if (item.type === 'stencil' || item.type === 'image') {
           item.x -= item.width / 2;
           item.y -= item.height / 2;
-        } else [item.width, item.height] = sizes[item.type] || [145, 92];
+        } else if (item.type !== 'sticky') [item.width, item.height] = sizes[item.type] || [145, 92];
       }
       const editOnCreate = ['text', 'sticky'].includes(item.type);
       if (editOnCreate) {

@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { blank, createNode, DEFAULT_EDGE_COLOR, importDocuments, makeId, MAX_BYTES, normalize, sample } from './core.mjs';
 import { artwork, bounds } from './graphics.mjs';
 import { Icon } from './Icon.jsx';
+import BoardTypeChoices from './BoardTypeChoices.jsx';
 import { dashboardPreferencesKey, local } from './storage.mjs';
 import { listSharedBoards, sharedEditor } from './collaboration.mjs';
-import { NotebookPen } from 'lucide-react';
+import { Box, NotebookPen } from 'lucide-react';
 import { boardBounds, isWhiteboard } from './whiteboard-model.mjs';
 import { whiteboardArt } from './whiteboard-art.mjs';
 import { whiteboardTemplates } from './whiteboard-templates.mjs';
+import ThemeButton from './ThemeButton.jsx';
+import { sceneOf } from './scene.mjs';
 import './home.css';
 
 const views = [
@@ -45,16 +48,17 @@ const templates = [
   ) },
   ...whiteboardTemplates
 ];
+const featured = ['whiteboard', 'cloud', 'kanban', 'mind-map', 'network'].map(id => templates.find(template => template.id === id));
 
 function readPreferences(prefsKey) {
   try {
     const stored = JSON.parse(localStorage.getItem(prefsKey) || '{}');
     return {
-      layout: stored?.layout === 'list' ? 'list' : 'grid',
+      layout: stored?.layout === 'grid' ? 'grid' : 'list',
       starred: new Set(Array.isArray(stored?.starred) ? stored.starred : [])
     };
   } catch {
-    return { layout: 'grid', starred: new Set() };
+    return { layout: 'list', starred: new Set() };
   }
 }
 
@@ -71,9 +75,6 @@ function modifiedLabel(value) {
   if (elapsed < 43_200) return 'Edited ' + relativeTime.format(-Math.floor(elapsed / 1440), 'day');
   return 'Edited ' + new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(new Date(value));
 }
-
-import ThemeButton from './ThemeButton.jsx';
-import { sceneOf } from './scene.mjs';
 
 function Preview({ diagram }) {
   if (isWhiteboard(diagram)) {
@@ -93,15 +94,17 @@ function BoardCard({ diagram, starred, onStar, onMenu }) {
   return <article className="board-card" data-board={diagram.id}>
     <a className="board-link" href={editorUrl(diagram.id)}>
       <span className={'board-preview' + (art ? '' : ' blank-preview')}>
-        {art ? <Preview diagram={diagram} /> : isWhite ? <NotebookPen size={24} /> : <Icon name="diagram" />}
+        {art ? <Preview diagram={diagram} /> : isWhite ? <NotebookPen /> : <Box />}
       </span>
-      <span className="board-meta"><strong>{diagram.name}</strong><small>{isWhite ? 'Whiteboard · ' : ''}{modifiedLabel(diagram.updatedAt)}</small></span>
+      <span className="board-meta"><strong>{diagram.name}</strong>
+        <small className="board-kind">{isWhite ? 'Whiteboard' : 'Isometric'}</small>
+        <small>{modifiedLabel(diagram.updatedAt)}</small></span>
     </a>
     <div className="board-tools">
       <button className="icon-button" data-star={diagram.id} aria-label={`${starred ? 'Unstar' : 'Star'} ${diagram.name}`}
         aria-pressed={starred} onClick={() => onStar(diagram.id)}><Icon name="star" /></button>
       <button className="icon-button" data-menu={diagram.id} aria-label={'Actions for ' + diagram.name} title="Diagram actions"
-        onClick={() => onMenu(diagram)}><Icon name="dots" /></button>
+        aria-controls="diagram-actions" onClick={event => onMenu({ diagram, anchor: event.currentTarget, keyboard: !event.detail })}><Icon name="dots" /></button>
     </div>
   </article>;
 }
@@ -124,6 +127,8 @@ export default function Home({ account, onSignOut, signingOut }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [modal, setModal] = useState(null);
+  const [actions, setActions] = useState(null);
+  const actionRef = useRef(null);
   const searchRef = useRef(null);
   const inputRef = useRef(null);
   const dialogRef = useRef(null);
@@ -168,7 +173,7 @@ export default function Home({ account, onSignOut, signingOut }) {
       }
     };
     const shortcut = (event) => {
-      if (dialogRef.current.open || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (dialogRef.current.open || actionRef.current.matches(':popover-open') || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === '/' && !event.target.closest('input, textarea, select')) {
         event.preventDefault();
         searchRef.current.focus();
@@ -196,6 +201,31 @@ export default function Home({ account, onSignOut, signingOut }) {
     if (!modal && dialog.open) dialog.close();
     if (modal?.kind === 'rename') renameRef.current.select();
   }, [modal]);
+
+  useLayoutEffect(() => {
+    if (!actions) return;
+    const panel = actionRef.current;
+    if (!panel.matches(':popover-open')) panel.showPopover({ source: actions.anchor });
+    function position() {
+      const anchor = actions.anchor.getBoundingClientRect();
+      if (anchor.bottom < 0 || anchor.top > window.innerHeight) {
+        panel.hidePopover();
+        return;
+      }
+      const below = anchor.bottom + 6;
+      const top = below + panel.offsetHeight < window.innerHeight - 8 ? below : anchor.top - panel.offsetHeight - 6;
+      panel.style.top = Math.max(8, Math.min(top, window.innerHeight - panel.offsetHeight - 8)) + 'px';
+      panel.style.left = Math.max(8, anchor.right - panel.offsetWidth) + 'px';
+    }
+    position();
+    if (actions.keyboard) panel.querySelector('a').focus({ preventScroll: true });
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position);
+    return () => {
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position);
+    };
+  }, [actions]);
 
   function updatePreferences(next) {
     setPrefs(next);
@@ -225,6 +255,10 @@ export default function Home({ account, onSignOut, signingOut }) {
     location.assign(editorUrl(id));
   }
 
+  function chooseBoardType() {
+    setModal({ kind: 'create' });
+  }
+
   function importFile(event) {
     const file = event.target.files[0];
     event.target.value = '';
@@ -248,9 +282,9 @@ export default function Home({ account, onSignOut, signingOut }) {
     });
   }
 
-  function copyOrDownload(download) {
+  function copyOrDownload(id, download) {
     write(async () => {
-      const diagram = await local.get(modal.diagram.id);
+      const diagram = await local.get(id);
       if (!diagram) throw new Error('Diagram no longer exists.');
       if (download) {
         const url = URL.createObjectURL(new Blob([JSON.stringify(normalize(diagram), null, 2)], { type: 'application/json' }));
@@ -266,7 +300,6 @@ export default function Home({ account, onSignOut, signingOut }) {
         await refresh();
         notify('Diagram duplicated.');
       }
-      setModal(null);
     });
   }
 
@@ -278,27 +311,41 @@ export default function Home({ account, onSignOut, signingOut }) {
         {views.map(([id, label, icon]) => <a key={id} href={'#' + id} data-view={id}
           aria-current={view === id ? 'page' : undefined} onClick={() => setSearch('')}><Icon name={icon} /> {label}</a>)}
       </nav>
-      <div className="workspace-local"><span className="local-mark"><Icon name="users" /></span>
-        <div className="workspace-account"><strong title={account.name}>{account.name}</strong><small>Local workspace</small></div>
+      <div className="workspace-local"><span className="local-mark" aria-hidden="true">{Array.from(account.name)[0]?.toUpperCase()}</span>
+        <div className="workspace-account"><strong title={account.name}>{account.name}</strong></div>
         <button className="icon-button" data-action="sign-out" title="Sign out" aria-label="Sign out"
           disabled={signingOut} onClick={onSignOut}><Icon name="sign-out" /></button></div>
     </aside>
     <header className="workspace-header">
       <label className="workspace-search"><Icon name="search" />
-        <input id="workspace-search" ref={searchRef} type="search" placeholder="Search diagrams…" aria-label="Search diagrams"
+        <input id="workspace-search" ref={searchRef} type="search" placeholder="Search diagrams" aria-label="Search diagrams"
           value={search} onChange={(event) => { setSearch(event.target.value); setLimit(24); }} /><kbd>/</kbd></label>
       <ThemeButton />
-      <button className="home-button secondary-action" data-action="import" aria-label="Import JSON" title="Import JSON"
-        onClick={() => inputRef.current.click()}><Icon name="upload" /><span>Import JSON</span></button>
-      <button className="home-button secondary-action" aria-label="New whiteboard" title="New whiteboard" disabled={busy}
-        data-create-whiteboard onClick={() => write(() => openNew([whiteboardTemplates[0].make()]))}>
-        <NotebookPen size={16} /><span>Whiteboard</span></button>
-      <button className="home-button primary-action" data-template="blank" disabled={busy}
-        onClick={() => write(() => openNew([blank()]))}><Icon name="plus" /><span>New diagram</span></button>
+      <button className="icon-button" data-action="import" aria-label="Import JSON" title="Import JSON"
+        onClick={() => inputRef.current.click()}><Icon name="upload" /></button>
+      <button className="home-button primary-action" aria-haspopup="dialog" disabled={busy}
+        onClick={chooseBoardType}><Icon name="plus" /><span>New diagram</span></button>
       <button className="icon-button mobile-signout" title="Sign out" aria-label="Sign out"
         disabled={signingOut} onClick={onSignOut}><Icon name="sign-out" /></button>
     </header>
     <main className="workspace-main" id="workspace-main">
+      {recent && <h1 className="workspace-greeting">Welcome back, <span>{account.name.trim().split(/\s+/)[0]}</span></h1>}
+      {!query && ['home', 'templates'].includes(view) && <section className={'template-section' + (recent ? ' featured' : '')}
+        id="template-section" aria-labelledby="template-title">
+        <header className="workspace-section-header">
+          <h2 id="template-title">{recent ? 'Start something new' : 'Templates'}</h2>
+          {recent && <a className="templates-link" href="#templates">All templates <Icon name="chevron-right" /></a>}
+        </header>
+        <div className="template-grid">
+          {(recent ? featured : templates).map(template => <button key={template.id} className="template-card"
+            data-template={template.id} disabled={busy} title={template.description} onClick={() => write(() => openNew([template.make()]))}>
+            <span className={'template-preview ' + template.id}>
+              {template.id === 'blank' ? <Box /> : template.id === 'whiteboard' ? <Icon name="plus" /> : <Preview diagram={previews.get(template.id)} />}
+            </span>
+            {recent && template.id === 'whiteboard' ? 'New whiteboard' : template.name}
+          </button>)}
+        </div>
+      </section>}
       {sharedMatches.length > 0 && (query || view === 'home' || view === 'diagrams') && <section className="board-section"
         aria-labelledby="shared-title"><header className="workspace-section-header"><h2 id="shared-title">Shared boards</h2></header>
         <div className="board-grid" data-layout={prefs.layout}>
@@ -306,22 +353,12 @@ export default function Home({ account, onSignOut, signingOut }) {
             <a className="board-link" href={sharedEditor(board.id)}>
               <span className="board-preview shared-preview"><Icon name="users" size={25} /></span>
               <span className="board-meta"><strong>{board.name}</strong>
-                <small>{isWhiteboard(board) ? 'Whiteboard · ' : ''}{board.owner ? 'Owned by you' : board.canEdit ? 'Can edit' : 'View only'} · {modifiedLabel(board.updatedAt)}</small></span>
+                <small className="board-kind">{board.owner ? 'Owned by you' : board.canEdit ? 'Can edit' : 'View only'}</small>
+                <small>{modifiedLabel(board.updatedAt)}</small></span>
             </a>
           </article>)}
         </div>
       </section>}
-      <section className="template-section" id="template-section" aria-labelledby="template-title"
-        hidden={Boolean(query) || !['home', 'templates'].includes(view)}>
-        <header className="workspace-section-header"><h2 id="template-title">{view === 'templates' ? 'Diagram templates' : 'Start with a template'}</h2></header>
-        <div className="template-grid">{templates.map((template) => <button key={template.id} className="template-card"
-          data-template={template.id} disabled={busy} onClick={() => write(() => openNew([template.make()]))}>
-          <span className={'template-preview ' + (template.id === 'blank' ? 'blank-preview' : template.id)}>
-            {template.id === 'blank' ? <Icon name="plus" /> : template.id === 'whiteboard' ? <NotebookPen size={28} /> : <Preview diagram={previews.get(template.id)} />}
-          </span>
-          <span className="template-text"><strong>{template.name}</strong><small>{template.description}</small></span>
-        </button>)}</div>
-      </section>
       <section className="board-section" id="board-section" aria-labelledby="board-title" hidden={!query && view === 'templates'}>
         <header className="workspace-section-header"><h2 id="board-title">{query ? 'Search results' : (
           { home: 'Recent diagrams', diagrams: 'All diagrams', starred: 'Starred diagrams' }[view] || 'Diagrams'
@@ -342,11 +379,11 @@ export default function Home({ account, onSignOut, signingOut }) {
           {!loading && storageError && <EmptyBoards title="Local storage is unavailable"><span>DiagClaw could not load the diagrams on this device.</span></EmptyBoards>}
           {!loading && !storageError && (diagrams.length ? visible.slice(0, limit).map((diagram) => <BoardCard key={diagram.id}
             diagram={diagram} starred={prefs.starred.has(diagram.id)} onStar={toggleStar}
-            onMenu={(entry) => setModal({ kind: 'menu', diagram: entry })} />) : (
+            onMenu={setActions} />) : (
             query ? <EmptyBoards title="No matching diagrams"><span>Try another diagram name.</span></EmptyBoards> :
             view === 'starred' ? <EmptyBoards title="No starred diagrams yet"><span>Use the star on a diagram card to keep it here.</span></EmptyBoards> :
             <EmptyBoards title="No diagrams yet"><span>Create a blank diagram or choose a template.</span>
-              <button className="home-button secondary-action" disabled={busy} onClick={() => write(() => openNew([blank()]))}>New diagram</button>
+              <button className="home-button secondary-action" aria-haspopup="dialog" disabled={busy} onClick={chooseBoardType}>New diagram</button>
             </EmptyBoards>
           ))}
         </div>
@@ -357,17 +394,25 @@ export default function Home({ account, onSignOut, signingOut }) {
       </section>
     </main>
     <input type="file" id="home-import" ref={inputRef} accept=".json,.excalidraw,application/json" onChange={importFile} hidden />
-    <dialog className="dialog" id="home-dialog" ref={dialogRef} onClose={() => setModal(null)} aria-labelledby="home-dialog-title">
+    <div id="diagram-actions" className="menu-panel diagram-actions" popover="auto" ref={actionRef}
+      onToggle={event => { if (event.newState === 'closed' && !event.currentTarget.matches(':popover-open')) setActions(null); }}
+      onClick={() => actionRef.current.hidePopover()}>
+      {actions && <>
+        <a className="board-menu-item" href={editorUrl(actions.diagram.id)}><Icon name="folder" />Open in editor</a>
+        <button className="board-menu-item" data-rename={actions.diagram.id} onClick={() => setModal({ kind: 'rename', diagram: actions.diagram })}><Icon name="sliders" />Rename</button>
+        <button className="board-menu-item" data-copy={actions.diagram.id} disabled={busy} onClick={() => copyOrDownload(actions.diagram.id, false)}><Icon name="copy" />Duplicate</button>
+        <hr/>
+        <button className="board-menu-item" data-download={actions.diagram.id} disabled={busy} onClick={() => copyOrDownload(actions.diagram.id, true)}><Icon name="download" />Download JSON</button>
+      </>}
+    </div>
+    <dialog className="dialog" id="home-dialog" ref={dialogRef} aria-labelledby="home-dialog-title"
+      onClose={() => { if (!dialogRef.current.open) setModal(null); }}
+      onCancel={(event) => { event.preventDefault(); setModal(null); }}>
       {modal && <div className="dialog-body"><header className="dialog-title">
-        <h2 id="home-dialog-title">{modal.kind === 'menu' ? modal.diagram.name : 'Rename diagram'}</h2>
+        <h2 id="home-dialog-title">{modal.kind === 'create' ? 'New diagram' : 'Rename diagram'}</h2>
         <button className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button>
       </header>
-      {modal.kind === 'menu' ? <>
-        <a className="menu-choice board-menu-link" href={editorUrl(modal.diagram.id)}><Icon name="folder" />Open in editor</a>
-        <button className="menu-choice" data-rename={modal.diagram.id} onClick={() => setModal({ ...modal, kind: 'rename' })}><Icon name="sliders" />Rename</button>
-        <button className="menu-choice" data-copy={modal.diagram.id} disabled={busy} onClick={() => copyOrDownload(false)}><Icon name="copy" />Duplicate</button>
-        <button className="menu-choice" data-download={modal.diagram.id} disabled={busy} onClick={() => copyOrDownload(true)}><Icon name="download" />Download JSON</button>
-      </> : <form data-rename-form={modal.diagram.id} onSubmit={rename}>
+      {modal.kind === 'create' ? <BoardTypeChoices disabled={busy} onChoose={(diagram) => write(() => openNew([diagram]))} /> : <form data-rename-form={modal.diagram.id} onSubmit={rename}>
         <label className="field">Name<input ref={renameRef} name="name" defaultValue={modal.diagram.name} maxLength={80} required /></label>
         <div className="dialog-buttons"><button className="button button-secondary" type="button" onClick={() => setModal(null)}>Cancel</button>
           <button className="button button-primary" type="submit" disabled={busy}>Save name</button></div>

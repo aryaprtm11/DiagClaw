@@ -60,8 +60,8 @@ export default function WhiteboardShapeLibrary({ select, accountId }) {
       if (mounted.current && Array.isArray(value)) setEnabled(allIds.filter(id => value.includes(id)));
     }).catch(() => {});
     local.setting(customPreference).then(value => { if (mounted.current) setCustom(useCustom(value)); }).catch(() => {});
-    searchbox.current?.focus();
-    return () => { mounted.current = false; };
+    const frame = requestAnimationFrame(() => searchbox.current?.focus({ preventScroll: true }));
+    return () => { mounted.current = false; cancelAnimationFrame(frame); };
   }, [packsPreference, customPreference]);
   useEffect(() => {
     let active = true;
@@ -167,6 +167,13 @@ export default function WhiteboardShapeLibrary({ select, accountId }) {
     {error && <div className="wb-shape-message" role="status">{error} <button className="button button-secondary"
       onClick={() => { setError(''); setAttempt(n => n + 1); }}>Retry</button></div>}
     <div className="wb-shape-workspace">
+      {!manage && <select className="wb-pack-select" aria-label="Shape pack" value={scope}
+        onChange={event => chooseScope(event.target.value)}>
+        <option value="all">All packs</option>
+        <option value="custom">My shapes</option>
+        {shapePacks.filter(pack => enabled.includes(pack.id)).map(pack =>
+          <option key={pack.id} value={pack.id}>{pack.label}</option>)}
+      </select>}
       <nav className="wb-shape-nav" aria-label="Shape packs">
         <button type="button" aria-pressed={scope === 'all'} onClick={() => { setManage(false); chooseScope('all'); }}>All packs</button>
         <button type="button" aria-pressed={scope === 'custom'} onClick={() => { setManage(false); chooseScope('custom'); }}>My shapes <small>{custom.length}</small></button>
@@ -203,7 +210,7 @@ export default function WhiteboardShapeLibrary({ select, accountId }) {
                 onClick={() => select(item)}>
                 {item ? <TilePreview item={item} /> : <span className="wb-shape-preview placeholder" aria-hidden="true" />}
                 <strong>{entry.name}</strong>
-                {scope === 'all' && <small>{titles.get(entry.pack) || 'My shapes'}</small>}
+                {scope === 'all' && query && <small>{titles.get(entry.pack) || 'My shapes'}</small>}
               </button>
               {entry.pack === 'custom' && <button type="button" className="wb-shape-remove" title="Remove from library"
                 aria-label={'Remove ' + entry.name + ' from library'} onClick={() => remove(entry)}>

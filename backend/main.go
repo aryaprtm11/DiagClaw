@@ -34,6 +34,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("Open authentication data: %v", err)
 	}
+	auth.sendReset, err = resetMailerFromEnv()
+	if err != nil {
+		log.Printf("Password recovery disabled: %v", err)
+	}
 	frontend := os.DirFS(env("DIAGRAM_IC_FRONTEND_DIR", "../frontend/dist"))
 	server := &http.Server{
 		Handler: newHandler(store, auth, frontend), ReadHeaderTimeout: 5 * time.Second,
@@ -99,7 +103,8 @@ func newHandler(store *storage, auth *authentication, frontend fs.FS) http.Handl
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/")
 		switch name {
-		case "", "editor", "editor/", "login", "login/", "register", "register/":
+		case "", "editor", "editor/", "login", "login/", "register", "register/",
+			"forgot-password", "forgot-password/", "reset-password", "reset-password/":
 			name = "index.html"
 		case "sw.mjs":
 			// Let browsers with the former worker at this URL install the new cache.

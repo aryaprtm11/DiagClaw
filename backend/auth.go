@@ -41,8 +41,10 @@ type profile struct {
 
 type account struct {
 	profile
-	Salt []byte `json:"salt"`
-	Hash []byte `json:"hash"`
+	Salt         []byte    `json:"salt"`
+	Hash         []byte    `json:"hash"`
+	ResetHash    string    `json:"resetHash,omitempty"`
+	ResetExpires time.Time `json:"resetExpires,omitzero"`
 }
 
 type sessionEntry struct {
@@ -75,12 +77,14 @@ type authentication struct {
 	attempts      map[string]attempt
 	nextSweep     time.Time
 	hashSlots     chan struct{}
+	mailSlots     chan struct{}
+	sendReset     func(email, token string) error
 }
 
 func newAuthentication(path string, secureCookies bool, database *postgresStore) (*authentication, error) {
 	auth := &authentication{
 		path: path, secureCookies: secureCookies, database: database,
-		attempts: make(map[string]attempt), hashSlots: make(chan struct{}, 4),
+		attempts: make(map[string]attempt), hashSlots: make(chan struct{}, 4), mailSlots: make(chan struct{}, 4),
 	}
 	if database == nil {
 		state, err := readAuthState(path)
@@ -127,13 +131,18 @@ func (a *authentication) serve(w http.ResponseWriter, r *http.Request) error {
 			return problem(http.StatusUnauthorized, "Sign in to continue.")
 		}
 		writeJSON(w, http.StatusOK, view)
-	case "/api/auth/register", "/api/auth/login", "/api/auth/logout":
+	case "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/forgot-password", "/api/auth/reset-password":
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
 			return problem(http.StatusMethodNotAllowed, "Method not allowed.")
 		}
-		if r.URL.Path == "/api/auth/logout" {
+		switch r.URL.Path {
+		case "/api/auth/logout":
 			return a.logout(w, r)
+		case "/api/auth/forgot-password":
+			return a.forgotPassword(w, r)
+		case "/api/auth/reset-password":
+			return a.resetPassword(w, r)
 		}
 		return a.credentials(w, r, r.URL.Path == "/api/auth/register")
 	default:
@@ -174,6 +183,10 @@ func digestToken(token string) string {
 }
 
 func (a *authentication) allowAttempt(r *http.Request, email string) bool {
+	return a.allowLimited(r, "login", email, 12)
+}
+
+func (a *authentication) allowLimited(r *http.Request, scope, identifier string, limit int) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -189,7 +202,7 @@ func (a *authentication) allowAttempt(r *http.Request, email string) bool {
 		}
 		a.nextSweep = now.Add(attemptWindow)
 	}
-	ipKey, emailKey := "ip:"+host, "email:"+email
+	ipKey, emailKey := scope+":ip:"+host, scope+":target:"+identifier
 	ipAttempt, emailAttempt := a.attempts[ipKey], a.attempts[emailKey]
 	if !now.Before(ipAttempt.until) {
 		ipAttempt = attempt{until: now.Add(attemptWindow)}
@@ -197,7 +210,7 @@ func (a *authentication) allowAttempt(r *http.Request, email string) bool {
 	if !now.Before(emailAttempt.until) {
 		emailAttempt = attempt{until: now.Add(attemptWindow)}
 	}
-	if ipAttempt.count >= 50 || emailAttempt.count >= 12 {
+	if ipAttempt.count >= 50 || emailAttempt.count >= limit {
 		return false
 	}
 	ipAttempt.count++
@@ -206,24 +219,35 @@ func (a *authentication) allowAttempt(r *http.Request, email string) bool {
 	return true
 }
 
+func readAuthInput(w http.ResponseWriter, r *http.Request, input any) error {
+	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if media != "application/json" {
+		return problem(http.StatusUnsupportedMediaType, "A JSON request body is required.")
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8192))
+	if err != nil || json.Unmarshal(body, input) != nil {
+		return problem(http.StatusBadRequest, "Invalid authentication request.")
+	}
+	return nil
+}
+
+func validEmail(email string) bool {
+	address, err := mail.ParseAddress(email)
+	return err == nil && address.Address == email && len(email) <= 254
+}
+
 func (a *authentication) credentials(w http.ResponseWriter, r *http.Request, register bool) error {
 	var input struct {
 		Name     string `json:"name"`
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if media != "application/json" {
-		return problem(http.StatusUnsupportedMediaType, "A JSON request body is required.")
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8192))
-	if err != nil || json.Unmarshal(body, &input) != nil {
-		return problem(http.StatusBadRequest, "Invalid authentication request.")
+	if err := readAuthInput(w, r, &input); err != nil {
+		return err
 	}
 	email := strings.ToLower(strings.TrimSpace(input.Email))
 	name := strings.TrimSpace(input.Name)
-	address, err := mail.ParseAddress(email)
-	if err != nil || address.Address != email || len(email) > 254 {
+	if !validEmail(email) {
 		return problem(http.StatusUnprocessableEntity, "Enter a valid email address.")
 	}
 	if register && (name == "" || utf8.RuneCountInString(name) > 80) {
@@ -261,7 +285,7 @@ func (a *authentication) credentials(w http.ResponseWriter, r *http.Request, reg
 		// Run the same password computation for unknown addresses.
 		user.Salt = make([]byte, 16)
 	}
-	hash, err := pbkdf2.Key(sha256.New, input.Password, user.Salt, passwordIterations, 32)
+	hash, err := passwordHash(input.Password, user.Salt)
 	if err != nil {
 		return err
 	}
@@ -271,6 +295,10 @@ func (a *authentication) credentials(w http.ResponseWriter, r *http.Request, reg
 		return problem(http.StatusUnauthorized, "The email or password is incorrect.")
 	}
 	return a.issue(w, r, user, register)
+}
+
+func passwordHash(password string, salt []byte) ([]byte, error) {
+	return pbkdf2.Key(sha256.New, password, salt, passwordIterations, 32)
 }
 
 func (a *authentication) account(ctx context.Context, email string) (account, bool, error) {
@@ -318,6 +346,9 @@ func (a *authentication) issueFileSession(user account, register bool, key, repl
 		}
 		next.Accounts = maps.Clone(a.state.Accounts)
 		next.Accounts[user.Email] = user
+	} else if subtle.ConstantTimeCompare(next.Accounts[user.Email].Hash, user.Hash) != 1 {
+		// A concurrent reset may have completed while we checked the password.
+		return problem(http.StatusUnauthorized, "The email or password is incorrect.")
 	}
 	next.Sessions = make(map[string]sessionEntry, len(a.state.Sessions)+1)
 	for key, entry := range a.state.Sessions {

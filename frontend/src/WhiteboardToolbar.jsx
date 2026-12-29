@@ -270,13 +270,13 @@ export default function WhiteboardToolbar({ tool, shapeChoice, choose, addFormat
       role="group" aria-label={activeMenu.label}>
       {activeMenu.parent ? <button type="button" className="wb-tool-option wb-formats-back" onClick={() => setOpen(activeMenu.parent)}>
         <ArrowLeft size={16} /><span>{activeMenu.label}</span>
-      </button> : <p>{activeMenu.label}</p>}
+      </button> : null}
       {activeMenu.options.map(entry => <button key={entry.id} type="button" className="wb-tool-option"
-        data-format-option={entry.kind} aria-label={title(entry)}
+        data-format-option={entry.kind} aria-label={title(entry)} title={entry.hint}
         aria-pressed={['image', 'shape-library'].includes(entry.id) || entry.kind ? undefined : tool === entry.id}
         onClick={() => chooseOption(entry)}>
         <entry.icon size={17} strokeWidth={1.8} />
-        <span>{entry.label}{entry.hint && <small>{entry.hint}</small>}</span>
+        <span>{entry.label}</span>
         {entry.variants ? <ChevronRight size={14} aria-hidden="true" /> : entry.key && <kbd aria-hidden="true">{entry.key}</kbd>}
       </button>)}
     </div>}

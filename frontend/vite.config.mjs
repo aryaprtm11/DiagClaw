@@ -10,7 +10,7 @@ const shapePacks = readdirSync(new URL('./public/assets/shape-packs/', import.me
   .filter(filename => filename.endsWith('.json')).map(filename => '/assets/shape-packs/' + filename);
 
 const shell = [
-  '/', '/editor', '/login', '/register', '/DiagClaw.ico', '/logo.jpeg', '/manifest.webmanifest',
+  '/', '/editor', '/login', '/register', '/forgot-password', '/reset-password', '/DiagClaw.ico', '/logo.jpeg', '/manifest.webmanifest',
   '/assets/cursors/laser.svg',
   ...fonts, ...shapePacks, ...PALETTE.map(({ id }) => componentAsset(id))
 ];

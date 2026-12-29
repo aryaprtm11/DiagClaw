@@ -1,5 +1,5 @@
 import { blankWhiteboard } from './core.mjs';
-import { makeObject } from './whiteboard-model.mjs';
+import { makeObject, noteColors } from './whiteboard-model.mjs';
 
 export const whiteboardTemplates = [
   { id: 'whiteboard', name: 'Blank whiteboard', description: 'Draw, brainstorm or map an idea', make: () => blankWhiteboard() },
@@ -10,13 +10,13 @@ export const whiteboardTemplates = [
 
 function columns(name, labels, prompts) {
   const board = blankWhiteboard(name);
-  const colors = ['#f9e7a5', '#cce7e5', '#f4d3dc'];
+  const colors = [noteColors[0], noteColors[1], noteColors[3]];
   labels.forEach((label, i) => {
     const x = i * 260;
     board.objects.push(makeObject('frame', { x, y: 0 }, { width: 232, height: 345, order: i }));
     board.objects.at(-1).text = label;
-    board.objects.push(makeObject('sticky', { x: x + 20, y: 27 }, {
-      width: 175, height: 120, text: prompts[i], fill: colors[i], order: i + 3
+    board.objects.push(makeObject('sticky', { x: x + 24, y: 27 }, {
+      text: prompts[i], fill: colors[i], order: i + 3
     }));
   });
   return board;

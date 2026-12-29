@@ -3,6 +3,7 @@ import { normalizeSymbol } from './shape-symbol.mjs';
 
 export const MAX_OBJECTS = 1000;
 export const MAX_STROKE_POINTS = 1500;
+export const noteColors = ['#ffea80', '#a9eed2', '#b6ddff', '#ffbdd1', '#d9c6ff', '#ffd09d'];
 export const whiteboardTypes = ['frame', 'rectangle', 'ellipse', 'diamond', 'sticky', 'text', 'line', 'arrow', 'pen', 'highlight', 'image', 'format', 'stencil'];
 export const isWhiteboard = board => board?.mode === 'whiteboard';
 export const boxTypes = ['frame', 'rectangle', 'ellipse', 'diamond', 'sticky', 'text', 'image', 'format', 'stencil'];
@@ -56,7 +57,10 @@ export function makeObject(type, point, style = {}) {
   return normalizeObjects([{
     ...style, id: crypto.randomUUID(), type, x: point.x, y: point.y,
     ...(type === 'frame' && { text: 'Frame', fill: 'none' }),
-    ...(type === 'sticky' && { fill: style.fill && style.fill !== 'none' && style.fill !== '#ffffff' ? style.fill : '#f9e7a5' }),
+    ...(type === 'sticky' && {
+      width: style.width ?? 184, height: style.height ?? 184,
+      fill: style.fill ?? noteColors[0]
+    }),
     ...(type === 'text' && { fill: 'none' })
   }])[0];
 }

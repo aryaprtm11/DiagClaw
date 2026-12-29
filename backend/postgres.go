@@ -100,6 +100,17 @@ func (p *postgresStore) issueSession(ctx context.Context, user account, register
 		if !created {
 			return problem(http.StatusConflict, "Registration could not be completed with this email.")
 		}
+	} else {
+		// Serialize session creation with password changes on this account.
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM diagclaw_accounts
+			WHERE id = $1 AND password_hash = $2 FOR SHARE`, user.ID, user.Hash).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return problem(http.StatusUnauthorized, "The email or password is incorrect.")
+		}
+		if err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM diagclaw_sessions WHERE token_hash = $1 OR expires_at <= CURRENT_TIMESTAMP
