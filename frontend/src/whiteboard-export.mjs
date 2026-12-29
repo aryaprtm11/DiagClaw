@@ -48,11 +48,14 @@ export async function renderWhiteboardExport(format, board, selection) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-export async function loadWhiteboardImage(file) {
-  if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type) || file.size > 20 * 1024 * 1024) {
-    throw new Error('Choose a PNG, JPEG, WebP or GIF under 20 MB.');
+export async function loadWhiteboardImage(file, { allowSvg = false } = {}) {
+  const svg = allowSvg && (file.type === 'image/svg+xml' || !file.type && file.name?.toLowerCase().endsWith('.svg'));
+  if (!svg && !/^image\/(png|jpeg|webp|gif)$/i.test(file.type) || file.size > (svg ? 2 : 20) * 1024 * 1024) {
+    throw new Error(allowSvg ? 'Choose an SVG up to 2 MB or a PNG, JPEG, WebP or GIF up to 20 MB.'
+      : 'Choose a PNG, JPEG, WebP or GIF under 20 MB.');
   }
-  const url = URL.createObjectURL(file);
+  // Decode SVG in image mode and keep only rasterized pixels.
+  const url = URL.createObjectURL(svg ? file.slice(0, file.size, 'image/svg+xml') : file);
   try {
     const image = new Image();
     image.src = url;

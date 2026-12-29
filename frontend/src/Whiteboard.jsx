@@ -14,17 +14,22 @@ import { IconButton, WhiteboardProperties, WhiteboardShare } from './WhiteboardP
 import { useWorkshop, WhiteboardWorkshop } from './WhiteboardWorkshop.jsx';
 import WhiteboardToolbar from './WhiteboardToolbar.jsx';
 import WhiteboardFormatEditor from './WhiteboardFormatEditor.jsx';
+import WhiteboardShapeLibrary from './WhiteboardShapeLibrary.jsx';
 import { formats } from './format-data.mjs';
 import { insertWhiteboardFormat, runWhiteboardFlow } from './whiteboard-formats.mjs';
+import { freehandTools, penTools } from './whiteboard-freehand.mjs';
 import './whiteboard.css';
 
 const shortcuts = { v: 'select', h: 'pan', p: 'pen', m: 'highlight', r: 'rectangle', o: 'ellipse',
-  d: 'diamond', l: 'line', a: 'arrow', t: 'text', n: 'sticky', f: 'frame', e: 'eraser', k: 'laser' };
+  d: 'diamond', l: 'line', a: 'arrow', t: 'text', n: 'sticky', f: 'frame', e: 'eraser', k: 'laser',
+  s: 'smart', q: 'lasso' };
 const defaultCamera = { x: 0, y: 0, zoom: 1 };
 const defaultStyle = { stroke: '#2c333a', fill: '#ffffff', strokeWidth: 2, fontSize: 18, opacity: 1, bold: false, dashed: false, sketch: false };
 const colors = ['#b33445', '#3472a7', '#448162', '#8872ac', '#b56c36', '#36878a'];
 const toolNames = { pen: 'Draw freely', frame: 'Drag a frame around your work', arrow: 'Drag between objects to connect them',
-  text: 'Click to write', sticky: 'Click to add a note', eraser: 'Drag over objects to erase them' };
+  text: 'Click to write', sticky: 'Click to add a note', eraser: 'Drag over objects to erase them',
+  'partial-eraser': 'Erase part of a pen or highlighter stroke', lasso: 'Draw a loop around objects to select them',
+  smart: 'Sketch an ellipse, rectangle, diamond or line' };
 
 export default function Whiteboard({ initial, room, account, onSignOut, signingOut }) {
   const canvas = useRef(null);
@@ -40,9 +45,14 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
   const [size, setSize] = useState({ width: 960, height: 640 });
   const [camera, setCamera] = useState(defaultCamera);
   const [tool, setTool] = useState('select');
+  const [shapeChoice, setShapeChoice] = useState(null);
+  const armedShape = shapeChoice && (tool === 'stencil' || tool === 'stencil-image' || shapeChoice.native === tool || shapeChoice.line?.type === tool)
+    ? shapeChoice : null;
   const [style, setStyle] = useState(defaultStyle);
+  const [penStyle, setPenStyle] = useState(defaultStyle);
   const [highlightStyle, setHighlightStyle] = useState({ ...defaultStyle, stroke: '#e9ae32', opacity: .42, strokeWidth: 19 });
-  const activeStyle = tool === 'highlight' ? highlightStyle : style;
+  const [eraserSize, setEraserSize] = useState(22);
+  const activeStyle = tool === 'highlight' ? highlightStyle : penTools.includes(tool) ? penStyle : style;
   const [selection, setSelection] = useState(new Set());
   const [space, setSpace] = useState(false);
   const [snap, setSnap] = useState(false);
@@ -72,8 +82,24 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
   cameraRef.current = camera;
 
   function updateTool(name) {
+    if (name === 'shape-library') {
+      if (canEdit && board && !presenting) setModal('shape-library');
+      return;
+    }
     if (name === 'image') return fileInput.current.click();
+    setShapeChoice(null);
     setTool(name);
+  }
+  function armShape(entry) {
+    if (!canEdit) return;
+    setShapeChoice(entry);
+    setTool(entry.native || entry.line?.type || (entry.image ? 'stencil-image' : 'stencil'));
+    closeModal();
+    canvas.current?.focus({ preventScroll: true });
+  }
+  function closeModal() {
+    setModal(null);
+    dialog.current?.close();
   }
   function nextOrder() {
     return Math.max(0, ...current.current.objects.map(item => item.order)) + 1;
@@ -122,13 +148,18 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
   }
 
   const interactions = useWhiteboardInteractions({ canvas, camera, setCamera, size, objects, selection, setSelection,
-    tool, setTool, space, canEdit: canEdit && !presenting && Boolean(board), snapEnabled: snap, style: activeStyle,
-    commit, addObjects, nextOrder, startText, laser, live, stopFollow: () => setFollowing('') });
+    tool, setTool, shapeChoice: armedShape, space, canEdit: canEdit && !presenting && Boolean(board), snapEnabled: snap, style: activeStyle,
+    eraserSize, notify, commit, addObjects, nextOrder, startText, laser, live, stopFollow: () => setFollowing('') });
 
   const artwork = useMemo(() => {
     const preview = interactions.preview;
-    const display = objects.filter(item => !preview?.hidden?.has(item.id))
-      .map(item => preview?.patches?.has(item.id) ? { ...item, ...preview.patches.get(item.id) } : item);
+    const display = objects.flatMap(item => {
+      if (preview?.hidden?.has(item.id)) return [];
+      if (preview?.fragments?.has(item.id)) {
+        return preview.fragments.get(item.id).map((points, i) => ({ ...item, id: i === 0 ? item.id : 'cut-' + item.id + '-' + i, points }));
+      }
+      return [preview?.patches?.has(item.id) ? { ...item, ...preview.patches.get(item.id) } : item];
+    });
     if (preview?.add) display.push(preview.add);
     return { display, markup: whiteboardArt(display, { interactive: true }) };
   }, [objects, interactions.preview]);
@@ -217,6 +248,7 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
   function changeStyle(patch) {
     if (chosen.length && tool === 'select') changeSelection(patch);
     else if (tool === 'highlight') setHighlightStyle(prev => ({ ...prev, ...patch }));
+    else if (penTools.includes(tool)) setPenStyle(prev => ({ ...prev, ...patch }));
     else setStyle(prev => ({ ...prev, ...patch }));
   }
   function alignSelection(mode) {
@@ -442,7 +474,14 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
       else if (key === '0') fit();
       else if (key === '+' || key === '=') interactions.zoomAt(camera.zoom * 1.2);
       else if (key === '-') interactions.zoomAt(camera.zoom / 1.2);
-      else if (shortcuts[key] && (canEdit && !presenting || ['select', 'pan', 'laser'].includes(shortcuts[key]))) updateTool(shortcuts[key]);
+      else if (key === 's' && event.shiftKey && canEdit && !presenting) {
+        event.preventDefault();
+        updateTool('shape-library');
+      }
+      else if (shortcuts[key] && (canEdit && !presenting || ['select', 'pan', 'laser'].includes(shortcuts[key]))) {
+        if (key === 'e' && event.shiftKey) updateTool('partial-eraser');
+        else updateTool(shortcuts[key]);
+      }
       else if (canEdit && !presenting && chosen.length && /^arrow/.test(key)) {
         event.preventDefault();
         const amount = event.shiftKey ? 20 : 2;
@@ -484,7 +523,9 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
     };
   });
 
-  const matches = objects.filter(item => (item.text + ' ' + item.type).toLowerCase().includes(search.trim().toLowerCase()));
+  const matches = objects.filter(item => [item.text, item.type, item.symbol?.name].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+  const shapeTip = armedShape ? (armedShape.line ? 'Drag to draw ' : 'Place ') + armedShape.name : '';
+  const toolTip = shapeTip || toolNames[tool];
   const mapBox = boardBounds(objects);
   const transform = `translate(${size.width / 2} ${size.height / 2}) scale(${camera.zoom}) translate(${-camera.x} ${-camera.y})`;
   const editorTarget = editing?.item;
@@ -532,7 +573,7 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
         onContextMenu={event => event.preventDefault()}
         onPointerDown={board ? interactions.start : undefined} onPointerMove={interactions.update}
         onPointerUp={interactions.finish} onPointerCancel={interactions.cancel} onLostPointerCapture={interactions.cancel}
-        onPointerLeave={() => interactions.fly(camera)}
+        onPointerLeave={interactions.leave}
         onDragOver={event => { if (canEdit) event.preventDefault(); }}
         onDrop={event => {
           event.preventDefault();
@@ -544,7 +585,7 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
         {board?.grid && !presenting && <rect width="100%" height="100%" fill="url(#wb-dots)" />}
         <g transform={transform}>
           <g className="wb-art" dangerouslySetInnerHTML={{ __html: artwork.markup }}/>
-          {!presenting && [...selection].map(id => {
+          {!presenting && (tool === 'select' || tool === 'lasso') && [...selection].map(id => {
             const item = dimensions.get(id);
             if (!item) return null;
             const box = objectBounds(item, dimensions);
@@ -564,6 +605,13 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
           })}
           {interactions.marquee && <rect {...interactions.marquee} fill="var(--wb-accent)" fillOpacity=".12"
             stroke="var(--wb-accent)" strokeWidth={1 / camera.zoom} pointerEvents="none"/>}
+          {interactions.lasso && <polygon points={interactions.lasso.map(point => point.join(',')).join(' ')}
+            fill="var(--wb-accent)" fillOpacity=".1" stroke="var(--wb-accent)" strokeWidth={1.4 / camera.zoom}
+            strokeDasharray={3 / camera.zoom + ' ' + 3 / camera.zoom} pointerEvents="none" />}
+          {tool === 'partial-eraser' && !space && interactions.eraserCursor &&
+            <circle cx={interactions.eraserCursor.x} cy={interactions.eraserCursor.y}
+              r={eraserSize / (2 * camera.zoom)} fill="var(--wb-accent)" fillOpacity=".13"
+              stroke="var(--wb-accent)" strokeWidth={1.4 / camera.zoom} pointerEvents="none" />}
           <g ref={laserLayer} className="wb-laser" pointerEvents="none"/>
           {peers.filter(peer => peer.visible).map(peer => <g key={peer.clientId}
             transform={`translate(${peer.x} ${peer.y}) scale(${1 / camera.zoom})`} pointerEvents="none"
@@ -588,11 +636,12 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') event.currentTarget.blur();
         }}/>}
     </main>
-    {!presenting && <WhiteboardToolbar tool={tool} choose={updateTool} addFormat={addFormat} canEdit={canEdit} ready={Boolean(board)}
+    {!presenting && <WhiteboardToolbar tool={tool} shapeChoice={armedShape} choose={updateTool} addFormat={addFormat} canEdit={canEdit} ready={Boolean(board)}
       canUndo={history.current.undo.length > 0} canRedo={history.current.redo.length > 0}
-      undo={() => step()} redo={() => step(true)} />}
-    {!presenting && toolNames[tool] && <div className="wb-tip">{toolNames[tool]}</div>}
-    {!presenting && propertyPanel && board && (canEdit || chosen.length > 0) &&
+      undo={() => step()} redo={() => step(true)} brush={activeStyle} setBrush={changeStyle}
+      eraserSize={eraserSize} setEraserSize={setEraserSize} />}
+    {!presenting && toolTip && <div className="wb-tip">{toolTip}</div>}
+    {!presenting && propertyPanel && board && !freehandTools.includes(tool) && (canEdit || chosen.length > 0) &&
       <WhiteboardProperties selection={tool === 'select' ? chosen : []} style={activeStyle} tool={tool} change={changeStyle} editText={startText}
         canEdit={canEdit} remove={remove} duplicate={() => cloneItems(chosen)} align={alignSelection}
         group={() => changeSelection({ group: crypto.randomUUID() }, 'Group objects')}
@@ -616,7 +665,7 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
             group.forEach(id => { if (selection.has(item.id)) next.delete(id); else next.add(id); });
             setSelection(next);
           } else centerObject(item);
-        }}><span>{item.text.trim().split('\n')[0] || item.type}</span>{item.locked && <small>Locked</small>}</button>)}
+        }}><span>{item.text.trim().split('\n')[0] || item.symbol?.name || item.type}</span>{item.locked && <small>Locked</small>}</button>)}
       {!matches.length && <p>No matching objects.</p>}
     </aside>}
     {following && <button className="button button-secondary wb-follow" onClick={() => setFollowing('')}>
@@ -648,13 +697,16 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
     </div>}
     <input type="file" hidden ref={fileInput} accept="image/png,image/jpeg,image/webp,image/gif"
       onChange={event => { void addImage(event.target.files[0]); event.target.value = ''; }}/>
-    <dialog ref={dialog} className={'dialog wb-dialog' + (modal?.kind === 'format' ? ' wb-format-dialog' : '')}
-      aria-labelledby="wb-dialog-title" onClose={() => setModal(null)}>
+    <dialog ref={dialog} className={'dialog wb-dialog' + (modal?.kind === 'format' ? ' wb-format-dialog' : modal === 'shape-library' ? ' wb-shape-dialog' : '')}
+      aria-labelledby="wb-dialog-title" onClose={() => { if (!dialog.current?.open) setModal(null); }}
+      onCancel={event => { event.preventDefault(); closeModal(); }}>
       {modal && <div className="dialog-body">
         <header className="dialog-title"><h2 id="wb-dialog-title">{{ share: 'Share whiteboard', history: 'History & activity',
-          export: 'Export whiteboard', help: 'Keyboard shortcuts', view: 'Canvas settings', workshop: 'Workshop' }[modal] || modal.name}</h2>
-          <IconButton icon={X} label="Close dialog" onClick={() => dialog.current.close()}/>
+          export: 'Export whiteboard', help: 'Keyboard shortcuts', view: 'Canvas settings', workshop: 'Workshop',
+          'shape-library': 'Shape Library' }[modal] || modal.name}</h2>
+          <IconButton icon={X} label="Close dialog" onClick={closeModal}/>
         </header>
+        {modal === 'shape-library' && <WhiteboardShapeLibrary select={armShape} accountId={account?.id} />}
         {modal === 'share' && <WhiteboardShare room={room} ready={Boolean(board) && !creating}
           peers={peers} self={self} create={share} follow={peer => {
             setFollowing(peer.userId); dialog.current.close();
@@ -674,6 +726,8 @@ export default function Whiteboard({ initial, room, account, onSignOut, signingO
         </div>}
         {modal === 'help' && <div className="wb-dialog-form">
           <p>Drag the canvas with Space, the pan tool, or the right mouse button. Hold Shift to add objects to your selection or constrain a shape.</p>
+          <p>Press P for pen, M for highlighter, S for smart shapes, E for object eraser, Shift + E for partial eraser, and Q for lasso.</p>
+          <p>Press Shift + S to open the Shape Library.</p>
           <p>Double-click an object to edit its text. Press 0 to fit all content and / to search layers. Use Ctrl or ⌘ with G to group and D to duplicate.</p>
         </div>}
         {modal === 'view' && <div className="wb-dialog-form">

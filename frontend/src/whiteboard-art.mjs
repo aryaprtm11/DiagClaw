@@ -1,6 +1,8 @@
 import { esc } from './core.mjs';
 import { formatArt } from './format-art.mjs';
 import { boardBounds, boxTypes, linePoints, sortedObjects } from './whiteboard-model.mjs';
+import { isInk, pressureOutline, smoothInkPath } from './whiteboard-freehand.mjs';
+import { symbolPaths } from './shape-symbol.mjs';
 
 const metrics = globalThis.document?.createElement('canvas').getContext('2d');
 
@@ -33,13 +35,16 @@ const path = points => points.map(([x, y], i) => (i ? 'L' : 'M') + x + ' ' + y).
 
 function drawLabel(item, ink) {
   if (!item.text) return '';
-  const centered = ['rectangle', 'ellipse', 'diamond'].includes(item.type);
+  const below = item.symbol?.label === 'below';
+  const centered = ['rectangle', 'ellipse', 'diamond', 'stencil'].includes(item.type);
   const weight = item.bold || item.type === 'frame' ? 700 : 400;
   const size = item.type === 'frame' ? 14 : item.fontSize;
-  const space = centered && item.type !== 'rectangle' ? item.width * .65 : item.width - 22;
+  const space = below ? Math.max(item.width, size * 9) : centered && item.type !== 'rectangle' ? item.width * .65 : item.width - 22;
   const rows = wrappedText(item.text, size, Math.max(18, space), whiteboardFont, weight);
+  if (below && rows.length > 2) { rows[1] = rows[1].slice(0, -1) + '…'; rows.length = 2; }
   const step = size * 1.28;
-  const y = item.type === 'frame' ? -9 : centered ? Math.max(size + 9, (item.height - (rows.length - 1) * step + size * .7) / 2) : size + 10;
+  const y = below ? item.height + size * 1.25 : item.type === 'frame' ? -9 :
+    centered ? Math.max(size + 6, (item.height - (rows.length - 1) * step + size * .7) / 2) : size + 10;
   return `<text font-family="${whiteboardFont}" font-size="${size}" font-weight="${weight}"
     text-anchor="${centered ? 'middle' : 'start'}" fill="${ink}" pointer-events="none" xml:space="preserve">
     ${rows.map((row, i) => `<tspan x="${centered ? item.width / 2 : 11}" y="${y + i * step}">${esc(row)}</tspan>`).join('')}
@@ -50,7 +55,13 @@ function drawBox(item, interactive) {
   const { width: w, height: h, type, fill, stroke, strokeWidth } = item;
   const style = `fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}" ${item.dashed ? 'stroke-dasharray="8 6"' : ''}`;
   let geometry = '';
-  if (type === 'image') {
+  if (type === 'stencil') {
+    const { symbol } = item;
+    geometry = `<svg width="${w}" height="${h}" viewBox="0 0 ${symbol.width} ${symbol.height}"
+      preserveAspectRatio="${symbol.label === 'below' ? 'xMidYMid meet' : 'none'}" overflow="visible">
+      ${symbolPaths(symbol, { stroke, fill, weight: strokeWidth / 2, dashed: item.dashed })}
+    </svg>`;
+  } else if (type === 'image') {
     geometry = `<image href="${esc(item.image)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet"/>`;
   } else if (type === 'frame') {
     geometry = `<rect width="${w}" height="${h}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}"
@@ -69,27 +80,55 @@ function drawBox(item, interactive) {
       : `<rect width="${w}" height="${h}" rx="${type === 'sticky' ? 3 : 9}" ${style}/>`;
   }
   const hit = interactive && type !== 'frame' ? `<rect width="${w}" height="${h}" fill="transparent"/>` : '';
-  const clip = type === 'frame' ? drawLabel(item, stroke)
+  const clip = type === 'image' ? '' : type === 'frame' || item.symbol?.label === 'below' ? drawLabel(item, stroke)
     : `<svg width="${w}" height="${h}" overflow="hidden" pointer-events="none">${drawLabel(item, stroke)}</svg>`;
   return `<g transform="translate(${item.x} ${item.y})">${geometry}${hit}${clip}</g>`;
 }
 
+function endMarker(points, atStart, kind, item) {
+  const [x, y] = atStart ? points[0] : points.at(-1);
+  const [a, b] = atStart ? points[1] : points.at(-2);
+  const angle = Math.atan2(y - b, x - a) * 180 / Math.PI;
+  const size = Math.max(10, item.strokeWidth * 3);
+  const half = size * .43;
+  const poses = {
+    arrow: [`M-${size} -${half}L0 0L-${size} ${half}`, 'none'],
+    triangle: [`M-${size} -${half}L0 0L-${size} ${half}Z`, '#ffffff'],
+    aggregation: [`M0 0L-${size*.65} -${half}L-${size*1.3} 0L-${size*.65} ${half}Z`, '#ffffff'],
+    composition: [`M0 0L-${size*.65} -${half}L-${size*1.3} 0L-${size*.65} ${half}Z`, item.stroke],
+    many: [`M0 -${half}L-${size} 0L0 ${half}M-${size} 0H0`, 'none'],
+    one: [`M-${size*.45} -${half}V${half}`, 'none'],
+    zero: [`M-${size*.88} 0a${half} ${half} 0 1 1 ${half*2} 0a${half} ${half} 0 1 1 -${half*2} 0`, '#ffffff']
+  };
+  const [d, fill] = poses[kind];
+  return `<path d="${d}" fill="${fill}" transform="translate(${x} ${y}) rotate(${angle})"/>`;
+}
+
 function drawStroke(item, byId, interactive) {
+  if (isInk(item.type)) {
+    const points = item.points.map(([x, y, pressure]) => [x + item.x, y + item.y, pressure]);
+    const d = smoothInkPath(points);
+    if (!d) return '';
+    const outline = item.type === 'pen' && !item.dashed ? pressureOutline(points, item.strokeWidth) : '';
+    return `<g stroke-linecap="round" stroke-linejoin="round">
+      ${outline ? `<path fill="${item.stroke}" d="${outline}"/>` : `<path d="${d}" fill="none" stroke="${item.stroke}"
+        stroke-width="${item.strokeWidth}" ${item.dashed ? 'stroke-dasharray="8 6"' : ''}/>`}
+      ${interactive ? `<path d="${d}" fill="none" stroke="transparent" stroke-width="${Math.max(16, item.strokeWidth + 8)}"/>` : ''}
+    </g>`;
+  }
   const points = linePoints(item, byId);
   if (!points.length) return '';
   const d = path(points.length === 1 ? [points[0], [points[0][0] + .03, points[0][1]]] : points);
   let arrow = '';
   if (item.type === 'arrow' && points.length > 1) {
-    const [x, y] = points.at(-1);
-    const [a, b] = points.at(-2);
-    const angle = Math.atan2(y - b, x - a) * 180 / Math.PI;
-    const size = Math.max(9, item.strokeWidth * 3);
-    arrow = `<path d="M-${size} -${size * .47} L0 0 -${size} ${size * .47}" fill="none"
-      transform="translate(${x} ${y}) rotate(${angle})" />`;
+    const cardinalities = { 'one-many': ['one', 'many'], 'one-one': ['one', 'one'], 'zero-many': ['zero', 'many'], 'many-many': ['many', 'many'] };
+    const kinds = cardinalities[item.connector] || [item.connector === 'both' ? 'arrow' : null,
+      ['triangle', 'aggregation', 'composition'].includes(item.connector) ? item.connector : 'arrow'];
+    arrow = kinds.map((kind, i) => kind ? endMarker(points, i === 0, kind, item) : '').join('');
   }
   const middle = points.length >= 2 ? [(points[0][0] + points.at(-1)[0]) / 2, (points[0][1] + points.at(-1)[1]) / 2] : points[0];
   return `<g stroke="${item.stroke}" stroke-width="${item.strokeWidth}" stroke-linecap="round" stroke-linejoin="round">
-    <path d="${d}" fill="none" ${item.dashed ? 'stroke-dasharray="8 6"' : ''}/>${arrow}
+    <path d="${d}" fill="none" ${item.dashed || item.connector === 'dashed' ? 'stroke-dasharray="8 6"' : ''}/>${arrow}
     ${interactive ? `<path d="${d}" fill="none" stroke="transparent" stroke-width="${Math.max(16, item.strokeWidth + 8)}"/>` : ''}
     ${item.text ? `<text x="${middle[0]}" y="${middle[1] - 9}" fill="${item.stroke}" stroke="none"
       text-anchor="middle" font-family="${whiteboardFont}" font-size="${item.fontSize}">${esc(item.text.replace(/\s+/g, ' ').slice(0, 120))}</text>` : ''}
@@ -101,7 +140,7 @@ export function whiteboardArt(objects, { interactive = false, all = objects } = 
   return sortedObjects(objects).map(item => {
     const body = item.type === 'format' ? formatArt(item) :
       boxTypes.includes(item.type) ? drawBox(item, interactive) : drawStroke(item, byId, interactive);
-    const identity = interactive ? `data-object="${esc(item.id)}" aria-label="${esc(item.text || item.type)}"` : '';
+    const identity = interactive ? `data-object="${esc(item.id)}" aria-label="${esc(item.text || item.symbol?.name || item.type)}"` : '';
     const transparent = item.fill === 'none' || !boxTypes.includes(item.type);
     return `<g ${identity}${transparent ? ' class="wb-transparent-object"' : ''} opacity="${item.opacity}">${body}</g>`;
   }).join('');

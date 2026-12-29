@@ -6,11 +6,13 @@ import { componentAsset, PALETTE } from './src/core.mjs';
 const fonts = readdirSync(new URL('./public/assets/fonts/', import.meta.url))
   .filter((filename) => /\.(?:ttf|woff2)$/.test(filename))
   .map((filename) => '/assets/fonts/' + filename);
+const shapePacks = readdirSync(new URL('./public/assets/shape-packs/', import.meta.url))
+  .filter(filename => filename.endsWith('.json')).map(filename => '/assets/shape-packs/' + filename);
 
 const shell = [
   '/', '/editor', '/login', '/register', '/DiagClaw.ico', '/logo.jpeg', '/manifest.webmanifest',
   '/assets/cursors/laser.svg',
-  ...fonts, ...PALETTE.map(({ id }) => componentAsset(id))
+  ...fonts, ...shapePacks, ...PALETTE.map(({ id }) => componentAsset(id))
 ];
 const target = process.env.DIAGRAM_IC_API_URL || 'http://127.0.0.1:8080';
 

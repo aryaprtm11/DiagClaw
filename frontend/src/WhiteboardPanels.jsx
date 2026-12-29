@@ -66,11 +66,11 @@ export function WhiteboardProperties({ selection, style, tool, change, editText,
   const locked = selection.length > 0 && selection.every(item => item.locked);
   const types = selection.length ? selection.map(item => item.type) : [tool];
   const ink = types.some(type => type !== 'image');
-  const fill = types.some(type => ['select', 'frame', 'rectangle', 'ellipse', 'diamond', 'sticky'].includes(type));
+  const fill = types.some(type => ['select', 'frame', 'rectangle', 'ellipse', 'diamond', 'sticky', 'stencil'].includes(type));
   const labels = types.some(type => !['image', 'pen', 'highlight', 'format'].includes(type));
   return <aside className="wb-properties" aria-label="Whiteboard properties">
     <button type="button" className="wb-props-title" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {selection.length > 1 ? selection.length + ' selected' : selected ? selected.type : 'Tool style'} <span>{expanded ? '−' : '+'}</span>
+      {selection.length > 1 ? selection.length + ' selected' : selected ? selected.symbol?.name || selected.type : 'Tool style'} <span>{expanded ? '−' : '+'}</span>
     </button>
     {expanded && <>
       {canEdit && !locked && <>

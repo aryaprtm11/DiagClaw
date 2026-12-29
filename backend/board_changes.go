@@ -25,7 +25,7 @@ var boardFields = map[string]string{
 	"groups":  " x y width height label color locked parentId ",
 	"notes":   " x y label color locked parentId ",
 	"icons":   " label image iconPlane ",
-	"objects": " type x y width height text stroke fill strokeWidth fontSize opacity order locked dashed sketch bold group points image format start end ",
+	"objects": " type x y width height text stroke fill strokeWidth fontSize opacity order locked dashed sketch bold group points image format symbol connector start end ",
 }
 
 func rawString(raw json.RawMessage) string {

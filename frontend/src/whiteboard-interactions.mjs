@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
-import { bindable, boxTypes, linePoints, makeObject, MAX_STROKE_POINTS, objectBounds, removeWhiteboardObjects,
+import { bindable, boxTypes, linePoints, makeObject, MAX_OBJECTS, MAX_STROKE_POINTS, objectBounds, removeWhiteboardObjects,
   signed } from './whiteboard-model.mjs';
+import { guessInkShape, insideLasso, isInk, penTools, splitInk } from './whiteboard-freehand.mjs';
+import { shapeSize } from './shape-library.mjs';
 
 const limitZoom = zoom => Math.max(.12, Math.min(3, zoom));
 const snap = value => Math.round(value / 20) * 20;
@@ -11,6 +13,57 @@ const contains = (outer, inner) => inner.x >= outer.x && inner.y >= outer.y &&
 export function selectedGroup(objects, id) {
   const target = objects.find(item => item.id === id);
   return new Set(target?.group ? objects.filter(item => item.group === target.group).map(item => item.id) : [id]);
+}
+
+function sampleInk(gesture, event, size, screen) {
+  const events = event.nativeEvent?.getCoalescedEvents?.() || [];
+  for (const sample of [...events, event]) {
+    const pixel = screen(sample);
+    const { x, y } = gesture.start;
+    const zoom = gesture.camera.zoom;
+    const point = [signed(gesture.camera.x + (pixel.x - size.width / 2) / zoom - x),
+      signed(gesture.camera.y + (pixel.y - size.height / 2) / zoom - y)];
+    const last = gesture.draft.points.at(-1);
+    if (last && Math.hypot(point[0] - last[0], point[1] - last[1]) <= .9 / zoom) continue;
+    if (gesture.draft.type === 'pen' && sample.pointerType === 'pen') {
+      point.push(sample.pressure || last?.[2] || .2);
+    }
+    if (gesture.draft.points.length >= MAX_STROKE_POINTS) {
+      gesture.draft.points = gesture.draft.points.filter((_, i, points) => i % 2 === 0 || i === points.length - 1);
+    }
+    gesture.draft.points.push(point);
+  }
+}
+
+function sweepInk(gesture, position, radius) {
+  const from = gesture.lastErase;
+  const area = rect(from, position);
+  let changed = false;
+  for (const { item, box } of gesture.candidates) {
+    const padding = radius + item.strokeWidth;
+    if (box.x + box.width < area.x - padding || area.x + area.width < box.x - padding ||
+        box.y + box.height < area.y - padding || area.y + area.height < box.y - padding) continue;
+    const a = [from.x - item.x, from.y - item.y], b = [position.x - item.x, position.y - item.y];
+    let touched = false;
+    const chunks = gesture.cuts.get(item.id) || [item.points];
+    const next = chunks.flatMap(points => {
+      const result = splitInk(points, a, b, radius, item.strokeWidth);
+      if (result === null) return [points];
+      touched = true;
+      return result;
+    });
+    if (touched) {
+      gesture.cuts.set(item.id, next);
+      changed = true;
+    }
+  }
+  gesture.lastErase = position;
+  return changed;
+}
+
+function unchangedInk(item, original) {
+  return item.type === original.type && item.x === original.x && item.y === original.y &&
+    item.strokeWidth === original.strokeWidth && JSON.stringify(item.points) === JSON.stringify(original.points);
 }
 
 function movableObjects(objects, ids) {
@@ -39,11 +92,13 @@ function alignment(anchor, moved, others, zoom) {
 
 export function useWhiteboardInteractions(options) {
   const { canvas, camera, setCamera, size, objects, selection, setSelection, tool, setTool, space,
-    canEdit, snapEnabled, style, commit, addObjects, nextOrder, startText, laser, live, stopFollow } = options;
+    canEdit, snapEnabled, style, shapeChoice, eraserSize, notify, commit, addObjects, nextOrder, startText, laser, live, stopFollow } = options;
   const drag = useRef(null);
   const lastClick = useRef(null);
   const [preview, setPreview] = useState(null);
   const [marquee, setMarquee] = useState(null);
+  const [lasso, setLasso] = useState(null);
+  const [eraserCursor, setEraserCursor] = useState(null);
   const [dragging, setDragging] = useState(false);
 
   function screen(event) {
@@ -125,12 +180,31 @@ export function useWhiteboardInteractions(options) {
     } else if (tool === 'eraser') {
       g.erased = new Set(item && !item.locked ? [item.id] : []);
       setPreview({ hidden: g.erased });
+    } else if (tool === 'partial-eraser') {
+      const candidates = objects.filter(object => isInk(object.type) && !object.locked)
+        .map(object => ({ item: object, box: objectBounds(object) }));
+      Object.assign(g, { lastErase: origin, candidates, cuts: new Map(), radius: eraserSize / (2 * camera.zoom) });
+      setEraserCursor(origin);
+      if (sweepInk(g, origin, g.radius)) setPreview({ fragments: new Map(g.cuts) });
+    } else if (tool === 'lasso') {
+      g.loop = [[origin.x, origin.y]];
+      g.prior = event.shiftKey ? selection : new Set();
+      setLasso(g.loop);
     } else {
-      const start = ['pen', 'highlight'].includes(tool) ? origin : adjust(origin, event);
-      const candidate = makeObject(tool, start, { ...style, order: nextOrder(), points: [[0, 0]] });
+      const type = tool === 'smart' ? 'pen' : tool === 'stencil-image' ? 'image' : tool;
+      const start = penTools.includes(tool) ? origin : adjust(origin, event);
+      const initial = type === 'pen' && event.pointerType === 'pen' ? [0, 0, event.pressure || .2] : [0, 0];
+      const extra = shapeChoice?.symbol ? {
+        symbol: shapeChoice.symbol, ...shapeSize(shapeChoice.symbol),
+        ...(shapeChoice.symbol.label === 'below' && { text: shapeChoice.name, fontSize: 13 })
+      } : shapeChoice?.image ? {
+        image: shapeChoice.image, width: shapeChoice.width, height: shapeChoice.height, text: shapeChoice.name
+      } : shapeChoice?.line ? { connector: shapeChoice.line.mode } : {};
+      const candidate = makeObject(type, start, { ...style, ...extra, order: nextOrder(), points: [initial] });
       if (!candidate) return;
-      if (tool === 'arrow' && bindable(item)) candidate.start = item.id;
-      Object.assign(g, { type: 'create', item: candidate, start, draft: candidate });
+      const bind = type === 'arrow' || Boolean(shapeChoice?.line);
+      if (bind && bindable(item)) candidate.start = item.id;
+      Object.assign(g, { type: 'create', item: candidate, start, draft: candidate, smart: tool === 'smart', bind });
       setPreview({ add: candidate });
     }
     drag.current = g;
@@ -140,6 +214,7 @@ export function useWhiteboardInteractions(options) {
   function update(event) {
     const cursor = point(event);
     const g = drag.current;
+    if (tool === 'partial-eraser' && !space && g?.type !== 'pan') setEraserCursor(cursor);
     if (!g || g.pointer !== event.pointerId) {
       fly(camera, true, cursor);
       return;
@@ -162,6 +237,15 @@ export function useWhiteboardInteractions(options) {
         g.erased.add(item.id);
         setPreview({ hidden: new Set(g.erased) });
       }
+    } else if (g.type === 'partial-eraser') {
+      if (sweepInk(g, end, g.radius)) setPreview({ fragments: new Map(g.cuts) });
+    } else if (g.type === 'lasso') {
+      const last = g.loop.at(-1);
+      if (Math.hypot(end.x - last[0], end.y - last[1]) * camera.zoom > 3) {
+        if (g.loop.length >= MAX_STROKE_POINTS) g.loop = g.loop.filter((_, i) => i % 2 === 0);
+        g.loop.push([end.x, end.y]);
+        setLasso([...g.loop]);
+      }
     } else if (g.type === 'move' && g.moved && g.targets.length) {
       const targetIds = new Set(g.targets.map(item => item.id));
       const snapped = adjust({ x: g.item.x + displacement.x, y: g.item.y + displacement.y }, event);
@@ -181,9 +265,10 @@ export function useWhiteboardInteractions(options) {
     } else if (g.type === 'endpoint' && g.moved) {
       const item = g.item;
       const position = adjust(end, event);
-      const target = item.type === 'arrow' ? hit(event) : null;
+      const target = item.type === 'arrow' || item.connector || item.start || item.end ? hit(event) : null;
       const otherEnd = g.end === 'start' ? item.end : item.start;
-      const points = linePoints(item, new Map(objects.map(object => [object.id, object])))
+      const route = linePoints(item, new Map(objects.map(object => [object.id, object])));
+      const points = (item.connector === 'elbow' && route.length > 2 ? [route[0], route.at(-1)] : route)
         .map(([x, y]) => [signed(x - item.x), signed(y - item.y)]);
       points[g.end === 'start' ? 0 : points.length - 1] = [signed(position.x - item.x), signed(position.y - item.y)];
       const binding = bindable(target) && target.id !== otherEnd ? target.id : '';
@@ -203,22 +288,19 @@ export function useWhiteboardInteractions(options) {
         }
       }
       if (type === 'pen' || type === 'highlight') {
-        const last = g.draft.points.at(-1);
-        const position = [signed(end.x - g.start.x), signed(end.y - g.start.y)];
-        if (g.draft.points.length < MAX_STROKE_POINTS && Math.hypot(position[0] - last[0], position[1] - last[1]) > 1.5 / camera.zoom) {
-          g.draft = { ...g.draft, points: [...g.draft.points, position] };
-        }
+        sampleInk(g, event, size, screen);
+        fly(camera, true, cursor);
       } else if (boxTypes.includes(type)) {
         if (g.moved) {
           const box = rect(g.start, to);
           g.draft = { ...g.item, ...box, width: Math.max(24, box.width), height: Math.max(28, box.height) };
         }
       } else {
-        const target = type === 'arrow' ? hit(event) : null;
+        const target = g.bind ? hit(event) : null;
         g.draft = { ...g.item, points: [[0, 0], [signed(to.x - g.start.x), signed(to.y - g.start.y)]],
           end: bindable(target) && target.id !== g.item.start ? target.id : '' };
       }
-      setPreview({ add: g.draft });
+      setPreview({ add: isInk(type) ? { ...g.draft, points: [...g.draft.points] } : g.draft });
     }
   }
 
@@ -230,6 +312,7 @@ export function useWhiteboardInteractions(options) {
     if (canvas.current?.hasPointerCapture(pointer)) canvas.current.releasePointerCapture(pointer);
     setPreview(null);
     setMarquee(null);
+    setLasso(null);
     setDragging(false);
   }
 
@@ -257,16 +340,53 @@ export function useWhiteboardInteractions(options) {
       setSelection(ids);
     } else if (g.type === 'eraser' && g.erased.size) {
       commit(draft => { draft.objects = removeWhiteboardObjects(draft.objects, g.erased); }, 'Erase objects');
+    } else if (g.type === 'partial-eraser' && g.cuts.size) {
+      const original = new Map(g.candidates.map(({ item }) => [item.id, item]));
+      commit(draft => {
+        const pieces = draft.objects.flatMap(item => {
+          const chunks = g.cuts.get(item.id);
+          if (!chunks || item.locked || !unchangedInk(item, original.get(item.id))) return [item];
+          return chunks.map((points, i) => ({ ...item, id: i === 0 ? item.id : crypto.randomUUID(), points }));
+        });
+        if (pieces.length <= MAX_OBJECTS) draft.objects = pieces;
+        else notify('This stroke could not be split because the whiteboard reached its object limit.');
+      }, 'Erase part of stroke');
+    } else if (g.type === 'lasso' && g.loop.length >= 3) {
+      const ids = new Set(g.prior);
+      const byId = new Map(objects.map(item => [item.id, item]));
+      for (const item of objects) {
+        const { x, y, width, height } = objectBounds(item, byId);
+        const points = boxTypes.includes(item.type)
+          ? [[x, y], [x + width, y], [x + width, y + height], [x, y + height]]
+          : linePoints(item, byId);
+        if (points.length && points.every(point => insideLasso(point, g.loop))) {
+          selectedGroup(objects, item.id).forEach(id => ids.add(id));
+        }
+      }
+      setSelection(ids);
+      setTool('select');
     } else if (g.patches) {
       commit(draft => {
         draft.objects = draft.objects.map(item => item.locked ? item : { ...item, ...g.patches.get(item.id) });
       }, { resize: 'Resize object', endpoint: 'Move connector end' }[g.type] || 'Move objects');
     } else if (g.type === 'create') {
-      const item = g.draft;
+      let item = g.draft;
+      if (g.smart) {
+        const shape = guessInkShape(item.points, g.camera.zoom);
+        if (shape) {
+          const { x = 0, y = 0, ...geometry } = shape;
+          item = { ...item, ...geometry, x: item.x + x, y: item.y + y, fill: 'none' };
+        }
+        addObjects([item], false, shape ? 'Draw shape from sketch' : 'Draw stroke');
+        return;
+      }
       if (['arrow', 'line'].includes(item.type) && !g.moved) return;
       if (!g.moved && boxTypes.includes(item.type)) {
         const sizes = { text: [240, 64], sticky: [184, 130], frame: [560, 350] };
-        [item.width, item.height] = sizes[item.type] || [145, 92];
+        if (item.type === 'stencil' || item.type === 'image') {
+          item.x -= item.width / 2;
+          item.y -= item.height / 2;
+        } else [item.width, item.height] = sizes[item.type] || [145, 92];
       }
       const editOnCreate = ['text', 'sticky'].includes(item.type);
       if (editOnCreate) {
@@ -276,5 +396,9 @@ export function useWhiteboardInteractions(options) {
         !['pen', 'highlight'].includes(item.type)) setTool('select');
     }
   }
-  return { start, update, finish, cancel, preview, marquee, dragging, zoomAt, fly, point };
+  function leave() {
+    setEraserCursor(null);
+    fly(camera);
+  }
+  return { start, update, finish, cancel, preview, marquee, lasso, eraserCursor, leave, dragging, zoomAt, fly, point };
 }
