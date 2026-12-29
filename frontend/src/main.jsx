@@ -9,9 +9,12 @@ try { document.documentElement.dataset.theme = localStorage.getItem('diagclaw-th
 const guest = new URLSearchParams(location.search).get('guest');
 const Guest = lazy(() => import('./Guest.jsx'));
 const Home = lazy(() => import('./Home.jsx'));
-const Editor = lazy(() => import('./Editor.jsx'));
+const Editor = lazy(() => import('./BoardEditor.jsx'));
 const Auth = lazy(() => import('./Auth.jsx'));
-const mode = /^\/(login|register)\/?$/.exec(location.pathname)?.[1];
+const mode = /^\/(login|register|forgot-password|reset-password)\/?$/.exec(location.pathname)?.[1];
+const recovery = mode === 'forgot-password' || mode === 'reset-password';
+const resetToken = mode === 'reset-password' && new URLSearchParams(location.hash.slice(1)).get('token');
+if (resetToken) history.replaceState(null, '', location.pathname + location.search);
 const isEditor = /^\/editor\/?$/.test(location.pathname);
 const destination = safeDestination(mode ? new URL(location.href).searchParams.get('next') : location.href);
 
@@ -41,10 +44,10 @@ function App() {
   const account = access.session?.user;
   useEffect(() => {
     if (!access.ready || access.error) return;
-    if (mode && account) location.replace(destination);
+    if (mode && account && !recovery) location.replace(destination);
     else if (!mode && !account) location.replace(authLink('login', destination));
     else document.title = (mode === 'register' ? 'Create account' : mode === 'login' ? 'Sign in'
-      : isEditor ? 'Isometric Diagram Studio' : 'Workspace') + ' — DiagClaw';
+      : recovery ? 'Reset password' : isEditor ? 'Board' : 'Workspace') + ' — DiagClaw';
   }, [access, account]);
 
   useEffect(() => {
@@ -73,11 +76,11 @@ function App() {
     <p>{access.error}</p>
     <button className="button button-secondary" onClick={() => { setAccess({ ready: false }); setRetry(retry + 1); }}>Try again</button>
   </main>;
-  const redirecting = mode ? Boolean(account) : !account;
+  const redirecting = mode ? Boolean(account) && !recovery : !account;
   if (!access.ready || redirecting) return <Loading />;
   const Page = isEditor ? Editor : Home;
   return <Suspense fallback={<Loading />}>
-    {mode ? <Auth mode={mode} destination={destination} onSuccess={(session) => setAccess({ ready: true, session })} />
+    {mode ? <Auth mode={mode} resetToken={resetToken} destination={destination} onSuccess={(session) => setAccess({ ready: true, session })} />
       : <Page account={account} onSignOut={logout} signingOut={leaving} />}
     {message && <div className="toast" role="alert">{message}</div>}
   </Suspense>;

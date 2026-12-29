@@ -45,6 +45,12 @@
 }
 .account-form input:hover { border-color: var(--accent-line); }
 .account-password { position: relative; }
+.account-password-label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.account-password-label a { color: var(--accent-dark); font-weight: 500; text-decoration: none; }
+.account-password-label a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.account-result > svg { width: 34px; height: 34px; margin-bottom: 14px; color: var(--accent-dark); }
+.account-result .account-submit { width: 100%; text-decoration: none; }
+.account-switch svg { vertical-align: middle; }
 .account-password input { padding-inline-end: 44px; }
 .account-password button { position: absolute; top: 7px; right: 7px; }
 .account-submit { min-height: 43px; margin-top: 4px; font-size: 13px; }

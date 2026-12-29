@@ -35,9 +35,10 @@ type checkpoint struct {
 }
 
 type roomExtras struct {
-	GuestHash string       `json:"guestHash,omitempty"`
-	History   []checkpoint `json:"history,omitempty"`
-	Comments  []discussion `json:"comments,omitempty"`
+	GuestHash string        `json:"guestHash,omitempty"`
+	History   []checkpoint  `json:"history,omitempty"`
+	Comments  []discussion  `json:"comments,omitempty"`
+	Workshop  workshopState `json:"workshop,omitempty"`
 }
 
 func (record *roomRecord) remember(name string, changes []boardChange) {
@@ -49,19 +50,29 @@ func (record *roomRecord) remember(name string, changes []boardChange) {
 			parts = append(parts, "+"+strconv.Itoa(len(changes)-4)+" more")
 			break
 		}
-		label := rawString(change.Values["label"])
+		titleField := "label"
+		if change.Kind == "objects" {
+			titleField = "text"
+		}
+		label := rawString(change.Values[titleField])
 		if label == "" && change.Kind != "diagram" {
 			var entries []boardObject
 			_ = json.Unmarshal(board[change.Kind], &entries)
 			for _, entry := range entries {
 				if rawString(entry["id"]) == change.ID {
-					label = rawString(entry["label"])
+					label = rawString(entry[titleField])
+					if label == "" && change.Kind == "objects" {
+						label = rawString(entry["type"])
+					}
 					break
 				}
 			}
 		}
 		if label == "" {
-			label = change.ID
+			label = rawString(change.Values["type"])
+			if label == "" {
+				label = change.ID
+			}
 		}
 		if len([]rune(label)) > 100 {
 			label = string([]rune(label)[:100])
@@ -166,12 +177,19 @@ func (c *collaboration) roomTools(w http.ResponseWriter, r *http.Request, room *
 			return err
 		}
 		input.Text = strings.TrimSpace(input.Text)
-		var board struct{ Nodes []struct{ ID string } }
+		var board struct {
+			Mode           string
+			Nodes, Objects []struct{ ID string }
+		}
 		if input.Text == "" || len([]rune(input.Text)) > 1000 || json.Unmarshal(next.Board, &board) != nil {
 			return problem(422, "Invalid comment.")
 		}
 		found := false
-		for _, item := range board.Nodes {
+		targets := board.Nodes
+		if board.Mode == "whiteboard" {
+			targets = board.Objects
+		}
+		for _, item := range targets {
 			if item.ID == input.Node {
 				found = true
 				break

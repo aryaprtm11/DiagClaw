@@ -1,6 +1,6 @@
 import { normalize } from './core.mjs';
 
-const collections = ['icons', 'nodes', 'edges', 'groups', 'notes'];
+const collections = ['icons', 'nodes', 'edges', 'groups', 'notes', 'objects'];
 const properties = ['name', 'description', 'grid', 'arrows', 'font'];
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -19,8 +19,8 @@ export function boardChanges(previous, current, checked = false) {
     changes.push({ kind: 'diagram', action: 'patch', values: root.values, ...(checked && { expected: root.expected }) });
   }
   for (const kind of collections) {
-    const before = new Map(previous[kind].map((item) => [item.id, item]));
-    const after = new Map(current[kind].map((item) => [item.id, item]));
+    const before = new Map((previous[kind] || []).map((item) => [item.id, item]));
+    const after = new Map((current[kind] || []).map((item) => [item.id, item]));
     for (const [id, currentItem] of after) {
       const { id: _, ...values } = currentItem;
       const former = before.get(id);
@@ -42,7 +42,7 @@ export function boardChanges(previous, current, checked = false) {
 export function boardUndo(model, inverse) {
   const changes = [];
   for (const { expected, ...change } of inverse) {
-    const entry = change.kind === 'diagram' ? model : model[change.kind].find(({ id }) => id === change.id);
+    const entry = change.kind === 'diagram' ? model : model[change.kind]?.find(({ id }) => id === change.id);
     if (change.action === 'add') {
       if (!entry) changes.push(change);
     } else if (entry && change.action === 'delete') {
@@ -74,7 +74,7 @@ export function applyBoardChanges(model, changes) {
       }
       continue;
     }
-    if (!collections.includes(kind)) continue;
+    if (!collections.includes(kind) || !Array.isArray(next[kind])) continue;
     const index = next[kind].findIndex((entry) => entry.id === id);
     const entry = next[kind][index];
     if (action === 'add' && index === -1) next[kind].push({ ...values, id });

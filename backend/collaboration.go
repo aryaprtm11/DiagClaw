@@ -40,6 +40,7 @@ type client struct {
 }
 
 type roomSummary struct {
+	Mode      string `json:"mode,omitempty"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	UpdatedAt string `json:"updatedAt"`
@@ -207,9 +208,9 @@ func readRoomInput(w http.ResponseWriter, r *http.Request, input any, maxBytes i
 }
 
 func (r roomRecord) summary(user string) roomSummary {
-	var info metadata
+	var info struct{ Name, Mode string }
 	_ = json.Unmarshal(r.Board, &info)
-	return roomSummary{ID: r.ID, Name: info.Name, UpdatedAt: r.UpdatedAt, Owner: r.Owner == user, CanEdit: r.Members[user]}
+	return roomSummary{ID: r.ID, Name: info.Name, Mode: info.Mode, UpdatedAt: r.UpdatedAt, Owner: r.Owner == user, CanEdit: r.Members[user]}
 }
 
 func (r roomRecord) role(user string) string {
@@ -275,6 +276,8 @@ func (c *collaboration) serve(w http.ResponseWriter, r *http.Request, auth *auth
 	}
 	if len(parts) == 2 {
 		switch {
+		case parts[1] == "workshop":
+			return c.workshop(w, r, room, user.ID)
 		case parts[1] == "guest-link" || parts[1] == "history" || parts[1] == "comments":
 			return c.roomTools(w, r, room, user, parts[1])
 		case parts[1] == "invite" && r.Method == http.MethodPost:

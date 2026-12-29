@@ -3,6 +3,7 @@ import { arrowSize, blank, color, componentAsset, componentScale, createNode, DE
 import { artwork, boardFont, bounds, captionsFor, illustrationDefinitions, resizeHandles, resizeItem, svgFile } from './graphics.mjs';
 import { cloudRequest, local } from './storage.mjs';
 import { Icon } from './Icon.jsx';
+import BoardTypeChoices from './BoardTypeChoices.jsx';
 import { applyBoardChanges, boardChanges, boardUndo } from './board-changes.mjs';
 import { connectSharedBoard, createSharedBoard, openSharedBoard, ownInvite, refreshInvite, sharedEditor } from './collaboration.mjs';
 import { createLaserPointer } from './laser-pointer.mjs';
@@ -11,6 +12,7 @@ import { arrowPath, connectionPorts, connectorHandles, connectorRoute, endpoint,
 import { sceneOf, copiesOf, devices, descendants, movers, translate, smartSnap, marquee, kinds } from './scene.mjs';
 import { Comments, GuestLink, Inventory, Timeline } from './BoardTools.jsx';
 import { monitorDevices } from './collaboration.mjs';
+import { noteColors } from './whiteboard-model.mjs';
 
 function setupTooltips(studio, listen) {
   const tooltip = studio.querySelector('#board-tooltip');
@@ -33,10 +35,12 @@ function setupTooltips(studio, listen) {
       if (!button.getClientRects().length) return hide();
       const rect = button.getBoundingClientRect();
       tooltip.hidden = false;
-      const left = rect.left + (rect.width - tooltip.offsetWidth) / 2;
+      const side = button.closest('.iso-rail') && rect.right < 90 && rect.bottom < innerHeight - 60;
+      const left = side ? rect.right + 14 : rect.left + (rect.width - tooltip.offsetWidth) / 2;
       const above = rect.top - tooltip.offsetHeight - 9;
       tooltip.style.left = Math.max(8, Math.min(left, innerWidth - tooltip.offsetWidth - 8)) + 'px';
-      tooltip.style.top = (rect.bottom + tooltip.offsetHeight + 17 < innerHeight ? rect.bottom + 9 : above) + 'px';
+      tooltip.style.top = (side ? rect.top + (rect.height - tooltip.offsetHeight) / 2 :
+        rect.bottom + tooltip.offsetHeight + 17 < innerHeight ? rect.bottom + 9 : above) + 'px';
     }, 280);
   }
   listen(studio, 'pointerover', show);
@@ -75,7 +79,7 @@ export function mountEditor(publishView, account) {
   const inspector = $('#inspector');
   const dialog = $('#dialog');
   const boardMenu = $('#board-menu');
-  const smallWorkspace = matchMedia('(max-width: 700px)');
+  const smallWorkspace = matchMedia('(max-width: 940px)');
   const illustrations = new Map(PALETTE.map(({ id }) => [id, componentAsset(id)]));
   const layerSections = [
     { kind: 'nodes', name: 'Components', symbol: 'container' },
@@ -299,6 +303,10 @@ export function mountEditor(publishView, account) {
 
   function openModel(id, remember = true) {
     if (!documents.has(id)) return;
+    if (documents.get(id).mode === 'whiteboard') {
+      location.assign('/editor?id=' + encodeURIComponent(id));
+      return;
+    }
     if (roomID) { location.assign('/editor?id=' + encodeURIComponent(id)); return; }
     laser.clear();
     model = documents.get(id);
@@ -308,10 +316,10 @@ export function mountEditor(publishView, account) {
     window.history.replaceState(null, '', url);
     selected = null;
     setTool('select');
-    fit();
-    update();
     showLibrary(false);
     showInspector(false);
+    fit();
+    update();
     if (remember) persist(() => local.select(id));
   }
 
@@ -321,7 +329,7 @@ export function mountEditor(publishView, account) {
     const id = models[0].id;
     const copies = structuredClone(models);
     const saved = persist(() => local.put(copies, id), copies.map((copy) => copy.id));
-    if (roomID) saved.then(() => openModel(id, false), () => {});
+    if (roomID || models[0].mode === 'whiteboard') saved.then(() => openModel(id, false), () => {});
     else openModel(id, false);
     return count;
   }
@@ -341,6 +349,7 @@ export function mountEditor(publishView, account) {
       drag = null;
     }
     tool = next;
+    if (smallWorkspace.matches && next !== 'select') render({ libraryOpen: false, inspectorOpen: false });
     placement = component || null;
     source = null;
     lastPick = null;
@@ -354,11 +363,11 @@ export function mountEditor(publishView, account) {
     if (source && !model.nodes.some(({ id }) => id === source)) source = null;
     if (!source) guide.setAttribute('hidden', '');
     const hint = {
-      place: 'Click the grid to place a component. Escape to cancel.',
-      connect: source ? 'Choose the destination component.' : 'Click a component to start a connection.',
-      note: 'Click the grid to add a note.',
-      group: 'Drag on the grid to draw a group.',
-      laser: 'Press and drag to point. The trail fades automatically.'
+      place: 'Click to place · Esc to cancel',
+      connect: source ? 'Choose the destination' : 'Select the first component',
+      note: 'Click to add a note',
+      group: 'Drag to draw a group',
+      laser: 'Drag to point'
     }[tool];
     const timeline = history();
     render({ tools: { name: tool, hint, grid: model.grid, undo: timeline.past.length > 0, redo: timeline.future.length > 0 } });
@@ -389,6 +398,10 @@ export function mountEditor(publishView, account) {
   function showInspector(visible) {
     render({ inspectorOpen: visible, ...(visible && smallWorkspace.matches ? { libraryOpen: false } : {}) });
   }
+
+  listen(smallWorkspace, 'change', ({ matches }) => {
+    if (matches && inspector.classList.contains('show')) showLibrary(false);
+  });
 
   function openComponents() {
     if (readOnly) return;
@@ -435,7 +448,7 @@ export function mountEditor(publishView, account) {
       pan = { x: -x * zoom, y: -y * zoom };
       transform();
     }
-    if (smallWorkspace.matches) inspector.querySelector('.inspector-header button')?.focus();
+    if (smallWorkspace.matches) inspector.querySelector('[data-action="close-inspector"]')?.focus();
   }
 
   function panel() {
@@ -489,9 +502,16 @@ export function mountEditor(publishView, account) {
     const { w, h } = viewport();
     const visible = currentScene();
     const box = bounds(visible);
-    zoom = Math.min(1.15, Math.max(.12, Math.min((w - 45) / box.width, (h - 139) / box.height)));
+    const rail = $('.iso-rail').getBoundingClientRect();
+    const bottomTools = rail.width > rail.height;
+    const left = Math.max(bottomTools ? 0 : rail.right, library.getBoundingClientRect().right);
+    const right = inspector.offsetWidth ? w - inspector.offsetLeft : 0;
+    const available = w - left - right > 230;
+    const padding = presenting ? 50 : bottomTools ? 198 : 150;
+    zoom = Math.min(1.15, Math.max(.12, Math.min(((available ? w - left - right : w) - 45) / box.width, (h - padding) / box.height)));
     if (kinds.every(kind=>!visible[kind].length)) zoom = 1;
-    pan = { x: -(box.x + box.width / 2) * zoom, y: -(box.y + box.height / 2) * zoom };
+    pan = { x: (available ? (left - right) / 2 : 0) - (box.x + box.width / 2) * zoom,
+      y: (bottomTools ? -25 : 0) - (box.y + box.height / 2) * zoom };
     transform();
   }
 
@@ -722,7 +742,7 @@ export function mountEditor(publishView, account) {
     if (tool === 'note') {
       if (model.notes.length >= 100) return notify('This diagram already has 100 notes.');
       selection.clear();
-      const note = { parentId, id: makeId(), x: snap(point.x), y: snap(point.y), label: 'New note', color: '#d99a54' };
+      const note = { parentId, id: makeId(), x: snap(point.x), y: snap(point.y), label: 'New note', color: noteColors[0] };
       setTool('select');
       selected = { kind: 'notes', id: note.id };
       showInspector(true);
@@ -1012,7 +1032,6 @@ export function mountEditor(publishView, account) {
       draw(serviceNames(names));
       return;
     }
-    if (event.target.type === 'color') event.target.nextElementSibling.value = event.target.value;
     if (event.target.dataset.field==='thickness') {
       event.target.closest('label').querySelector('output').value=event.target.value+' px';
     }
@@ -1458,7 +1477,14 @@ export function mountEditor(publishView, account) {
       showLibrary(true);
       $('#layers-tab').focus();
     },
-    'close-library': () => { showLibrary(false); $('[data-action="library"]').focus(); },
+    'toggle-layers': () => {
+      if (library.classList.contains('show') && layerTab === 'layers') showLibrary(false);
+      else actions['browse-layers']();
+    },
+    'close-library': () => {
+      showLibrary(false);
+      $(layerTab === 'layers' || readOnly ? '[data-action="toggle-layers"]' : '[data-action="library"]').focus();
+    },
     'toggle-inspector': () => showInspector(!inspector.classList.contains('show')),
     'close-inspector': () => { showInspector(false); canvas.focus(); },
     collaborate: collaborationDialog,
@@ -1480,7 +1506,10 @@ export function mountEditor(publishView, account) {
       try { await navigator.clipboard.writeText(input.value); notify('Invite link copied.'); }
       catch { input.select(); notify('Copy the selected link.'); }
     },
-    new: () => addDocuments([blank()]),
+    new: () => modal('New diagram', <BoardTypeChoices onChoose={(diagram) => {
+      dialog.close();
+      addDocuments([diagram]);
+    }} />),
     rename: () => { select(null, null); showInspector(true); $('[data-field="name"]')?.select(); },
     duplicate: () => {
       const [copy] = importDocuments(model);
@@ -1522,7 +1551,10 @@ export function mountEditor(publishView, account) {
     },
     undo: () => step('undo'),
     redo: () => step('redo'),
-    fit,
+    fit: () => {
+      if (smallWorkspace.matches) { showLibrary(false); showInspector(false); }
+      fit();
+    },
     import: () => $('#diagram-file').click(),
     export: () => modal('Export diagram', <>
       {choice('Device inventory', 'xlsx', 'file', 'XLSX')}
@@ -1565,7 +1597,6 @@ export function mountEditor(publishView, account) {
     if (!button) return;
     const data = button.dataset;
     try {
-      if (boardMenu.contains(button) && boardMenu.matches(':popover-open')) boardMenu.hidePopover();
       if (data.follow) {
         following = data.follow;
         render({following:peers.find(p=>p.userId===following)?.name});
@@ -1584,6 +1615,7 @@ export function mountEditor(publishView, account) {
         canvas.focus({ preventScroll: true });
       }
       if (data.category) { category = data.category; palette(); }
+      if (data.tone) changeField('color', data.tone);
       if (data.libraryTab) selectLibraryTab(data.libraryTab);
       if (data.layerId) {
         if (event.shiftKey) {
@@ -1662,7 +1694,7 @@ export function mountEditor(publishView, account) {
     if (key === ' ' && !event.target.closest('button')) { event.preventDefault(); space = true; toolbar(); }
     if (key === 'escape') { unfollow(); setTool('select'); select(null, null); showLibrary(false); canvas.focus(); }
     if (key === 'delete' || key === 'backspace') { event.preventDefault(); removeSelected(); }
-    if (key === 'f') fit();
+    if (key === 'f') actions.fit();
     if (key === '+' || key === '=') zoomTo(zoom * 1.2);
     if (key === '-') zoomTo(zoom / 1.2);
     if (key === '/') {

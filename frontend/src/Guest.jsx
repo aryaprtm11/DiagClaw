@@ -3,8 +3,16 @@ import { normalize } from './core.mjs';
 import { roomTool } from './collaboration.mjs';
 import { sceneOf } from './scene.mjs';
 import { artwork, boardFont, bounds } from './graphics.mjs';
+import { boardBounds, isWhiteboard } from './whiteboard-model.mjs';
+import { whiteboardArt } from './whiteboard-art.mjs';
 
 export function Preview({ model, parent = '' }) {
+  if (isWhiteboard(model)) {
+    const box = boardBounds(model.objects);
+    return <svg className="snapshot whiteboard-paper" aria-label={model.name}
+      viewBox={[box.x - 36, box.y - 48, box.width + 72, box.height + 84].join(' ')}
+      dangerouslySetInnerHTML={{ __html: whiteboardArt(model.objects) }} />;
+  }
   const scene = sceneOf(model, parent);
   const box = bounds(scene);
   return <svg className="snapshot" aria-label={model.name} fontFamily={boardFont(model).family}
@@ -43,10 +51,10 @@ export default function Guest({ id }) {
   const parents = new Set([...model.nodes,...model.edges,...model.groups,...model.notes].map(item=>item.parentId));
   return <main className="guest">
     <header><strong>{model.name}</strong><span>View only</span>
-      <select aria-label="Diagram" value={parent} onChange={event=>setParent(event.target.value)}>
+      {!isWhiteboard(model) && <select aria-label="Diagram" value={parent} onChange={event=>setParent(event.target.value)}>
         <option value="">Overview</option>
         {model.nodes.filter(n=>parents.has(n.id)).map(n=><option key={n.id} value={n.id}>{n.label}</option>)}
-      </select>
+      </select>}
       <button onClick={()=>setZoom(Math.max(1,zoom-.5))}>−</button>
       <button onClick={()=>setZoom(1)}>Fit</button><button onClick={()=>setZoom(Math.min(8,zoom+.5))}>+</button>
     </header>

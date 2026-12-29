@@ -100,6 +100,17 @@ func (p *postgresStore) issueSession(ctx context.Context, user account, register
 		if !created {
 			return problem(http.StatusConflict, "Registration could not be completed with this email.")
 		}
+	} else {
+		// Serialize session creation with password changes on this account.
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM diagclaw_accounts
+			WHERE id = $1 AND password_hash = $2 FOR SHARE`, user.ID, user.Hash).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return problem(http.StatusUnauthorized, "The email or password is incorrect.")
+		}
+		if err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM diagclaw_sessions WHERE token_hash = $1 OR expires_at <= CURRENT_TIMESTAMP
@@ -236,7 +247,7 @@ func (p *postgresStore) writeRoom(ctx context.Context, value roomRecord, generat
 
 func (p *postgresStore) listRooms(ctx context.Context, user string) ([]roomSummary, error) {
 	rows, err := p.QueryContext(ctx, `
-		SELECT id, COALESCE(board->>'name', ''), updated_at, owner_id = $1, members @> jsonb_build_object($1::text, true)
+		SELECT id, COALESCE(board->>'name', ''), updated_at, owner_id = $1, members @> jsonb_build_object($1::text, true), COALESCE(board->>'mode', '')
 		FROM diagclaw_rooms WHERE members ? $1::text
 		ORDER BY updated_at DESC, id
 	`, user)
@@ -248,7 +259,7 @@ func (p *postgresStore) listRooms(ctx context.Context, user string) ([]roomSumma
 	for rows.Next() {
 		var item roomSummary
 		var updatedAt time.Time
-		if err := rows.Scan(&item.ID, &item.Name, &updatedAt, &item.Owner, &item.CanEdit); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &updatedAt, &item.Owner, &item.CanEdit, &item.Mode); err != nil {
 			return nil, err
 		}
 		item.UpdatedAt = updatedAt.UTC().Format(time.RFC3339Nano)

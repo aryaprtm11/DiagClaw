@@ -38,7 +38,7 @@ test('JSON imports get new IDs and preserve both the source document and custom 
   assert.equal(imported.nodes[0].description, 'Metadata');
   assert.equal(imported.nodes[0].iconPlane, true);
   assert.equal(normalize(imported).icons[0].image, image);
-  assert.throws(() => importDocuments({ title: 'Invalid document' }), /Choose a DiagClaw or FossFLOW/);
+  assert.throws(() => importDocuments({ title: 'Invalid document' }), /Choose a DiagClaw, FossFLOW, or Excalidraw/);
 });
 
 test('FossFLOW views retain nodes, anchors, groups, and notes', () => {
@@ -137,6 +137,22 @@ test('the portable SVG embeds the board font and each component illustration onc
   assert.equal(svg.match(/data:image\/png/g)?.length, 1);
   assert.equal(svg.match(/<use href="#illustration-server"/g)?.length, 2);
   assert.doesNotMatch(svg, /\/assets\/components/);
+});
+
+test('isometric sticky notes grow with multiline text and export with self-contained paper shading', () => {
+  const diagram = blank('Notes');
+  const note = { id: 'note', x: 0, y: 0, label: 'Review <API>', color: '#ffea80' };
+  diagram.notes.push(note);
+  const start = bounds(diagram);
+  note.label += '\nDatabase\nQueue\nStorage\nCache\nGateway';
+  assert.ok(bounds(diagram).height > start.height);
+  const svg = svgFile(diagram);
+  assert.match(svg, /Review &lt;API&gt;<\/text>/);
+  assert.match(svg, />Gateway<\/text>/);
+  assert.match(svg, /fill="#ffea80"/);
+  assert.match(svg, /url\(#.+-curl\)/);
+  for (const [, id] of svg.matchAll(/url\(#([^)]+)\)/g)) assert.ok(svg.includes(`id="${id}"`));
+  assert.equal(svgFile(diagram), svg);
 });
 
 test('board typography survives collaboration, undo, JSON and SVG export', () => {

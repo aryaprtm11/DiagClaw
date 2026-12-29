@@ -87,6 +87,16 @@ export async function authenticate(mode, details) {
   }
 }
 
+export async function recoverPassword(mode, details) {
+  try {
+    await request(mode, details, AbortSignal.timeout(15000));
+    if (mode === 'reset-password') remove(cachedSessionKey);
+  } catch (error) {
+    if (offlineError(error)) throw new AuthError('Check your connection and try again.');
+    throw error;
+  }
+}
+
 export async function signOut() {
   try {
     await finishLogout();

@@ -49,7 +49,7 @@ export async function openSharedBoard(id, invite, signal) {
   return invite ? request(roomPath(id) + '/join', { invite }, signal) : request(roomPath(id), undefined, signal);
 }
 
-export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, onError, onAccess, onComment }) {
+export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, onError, onAccess, onComment, onWorkshop }) {
   const path = roomPath(id);
   const clientId = makeId();
   const peers = new Map();
@@ -175,6 +175,7 @@ export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, 
       reportPeers();
       render();
       report();
+      onWorkshop?.();
       if (desiredCursor) sendCursor();
       void sendChanges();
     });
@@ -202,6 +203,7 @@ export function connectSharedBoard(id, { onDiagram, onPeers, onLaser, onStatus, 
       void sendChanges();
     });
     source.addEventListener('comment', event => onComment?.(JSON.parse(event.data)));
+    source.addEventListener('workshop', () => onWorkshop?.());
     source.addEventListener('peer', (event) => {
       const { laser, ...peer } = JSON.parse(event.data);
       if (peer.clientId !== clientId) {
