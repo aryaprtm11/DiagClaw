@@ -139,6 +139,22 @@ test('the portable SVG embeds the board font and each component illustration onc
   assert.doesNotMatch(svg, /\/assets\/components/);
 });
 
+test('isometric sticky notes grow with multiline text and export with self-contained paper shading', () => {
+  const diagram = blank('Notes');
+  const note = { id: 'note', x: 0, y: 0, label: 'Review <API>', color: '#ffea80' };
+  diagram.notes.push(note);
+  const start = bounds(diagram);
+  note.label += '\nDatabase\nQueue\nStorage\nCache\nGateway';
+  assert.ok(bounds(diagram).height > start.height);
+  const svg = svgFile(diagram);
+  assert.match(svg, /Review &lt;API&gt;<\/text>/);
+  assert.match(svg, />Gateway<\/text>/);
+  assert.match(svg, /fill="#ffea80"/);
+  assert.match(svg, /url\(#.+-curl\)/);
+  for (const [, id] of svg.matchAll(/url\(#([^)]+)\)/g)) assert.ok(svg.includes(`id="${id}"`));
+  assert.equal(svgFile(diagram), svg);
+});
+
 test('board typography survives collaboration, undo, JSON and SVG export', () => {
   const original = blank();
   original.nodes.push(createNode('server', 0, 0));

@@ -1,6 +1,7 @@
 import { color, componentAsset, componentScale, esc, project, unproject } from './core.mjs';
 import { blocksOf } from './rich-text.mjs';
 import { arrowPath, connectorRoute, lineJumps, atFraction } from './connectors.mjs';
+import { drawSticky, nextPaperID, paperDefs } from './note-paper.mjs';
 
 export function boardFont(model) {
   const name = model.font === 'Poppins' ? 'Poppins' : 'Forum';
@@ -68,10 +69,17 @@ function nodeCaption(node, font) {
   const label = node.label.length > 23 ? node.label.slice(0, 22) + '…' : node.label;
   const { rows, height } = subtitleLayout(node.subtitle, font);
   const services = subtitleLayout(node.services?.join('\n'), font);
-  const width = Math.max(53, textWidth(label, font, 14), ...rows.map(row => row.width),
-    ...services.rows.map(row => row.width)) + 20;
+  const width = Math.max(53, textWidth(label, font, 14, 700), ...rows.map(row => row.width),
+    ...services.rows.map(row => row.width)) + 24;
   return { label, rows, width, serviceRows: services.rows, serviceOffset: height + 9,
-    height: 22 + height + (services.height ? services.height + 9 : 0) };
+    height: 25 + height + (services.height ? services.height + 9 : 0) };
+}
+
+function noteCaption(note, family) {
+  const rows = (note.label || 'Note').split(/\r?\n/).flatMap(line =>
+    (line.match(/.{1,22}(?:\s|$)|.{1,22}/gu) || ['']).map(row => row.trim()));
+  const width = Math.max(125, ...rows.map(row => textWidth(row, family, 14) + 26));
+  return { rows, width, height: Math.max(94, rows.length * 18 + 36) };
 }
 
 // Follow the lower-right edge from the bottom corner towards decreasing grid Y.
@@ -101,7 +109,8 @@ export function captionsFor(model) {
   const { family } = boardFont(model);
   const nodes = new Map(model.nodes.map((node) => [node, nodeCaption(node, family)]));
   const groups = new Map(model.groups.map((group) => [group, groupCaption(group, family, nodes)]));
-  return { nodes, groups };
+  const notes = new Map(model.notes.map(note => [note, noteCaption(note, family)]));
+  return { nodes, groups, notes };
 }
 
 function shade(hex, amount) {
@@ -167,8 +176,8 @@ export function resizeItem(kind, item, corner, delta, custom = false) {
 
 function tile(node, custom, embedded) {
   const c = color(node.color);
-  const platform = shade(c, .83);
-  const platformSide = shade(c, .72);
+  const platform = shade(c, .87);
+  const platformSide = shade(c, .62);
   const edge = shade(c, -.18);
   const frame = illustrationFrame(Boolean(custom), node.iconPlane);
   let picture;
@@ -182,9 +191,11 @@ function tile(node, custom, embedded) {
     picture = componentPicture(componentAsset(node.type));
   }
   const scale = componentScale(node.scale);
-  return `<path d="M-48 0 0 25 48 0 0-25Z" transform="translate(0 6)" fill="${edge}" opacity=".12"/>
-    <path d="M-43-1 0 22 43-1V6L0 29-43 6Z" fill="${platformSide}" stroke="${shade(c, .65)}" stroke-linejoin="round"/>
-    <path d="M-43-1 0-24 43-1 0 22Z" fill="${platform}" stroke="${shade(c, .65)}" stroke-linejoin="round"/>
+  return `<path d="M-48 0 0 25 48 0 0-25Z" transform="translate(0 7)" fill="${edge}" opacity=".14"/>
+    <path d="M-43-1 0 22 43-1V6L0 29-43 6Z" fill="${platformSide}" stroke="${platformSide}" stroke-linejoin="round"/>
+    <path d="M-43-1 0 22V29L-43 6Z" fill="${shade(c, .74)}"/>
+    <path d="M-43-1 0-24 43-1 0 22Z" fill="${platform}" stroke="${shade(c, .78)}" stroke-linejoin="round"/>
+    <path d="M-42-1 0 21 42-1" stroke="#fff" opacity=".7" fill="none"/>
     <g class="component-illustration" transform="translate(0 ${frame.bottom * (1 - scale)}) scale(${scale})">${picture}</g>`;
 }
 
@@ -200,6 +211,18 @@ export function illustrationDefinitions(illustrations) {
 const accessibility = (kind, item, interactive) => interactive
   ? `class="scene-item" data-kind="${kind}" data-id="${item.id}" role="button" tabindex="0" aria-label="${esc(item.label || kind)}"`
   : '';
+
+function roundedGroup(points) {
+  function inset([x, y], [u, v]) {
+    const t = Math.min(.2, 9 / Math.hypot(u - x, v - y));
+    return [x + (u - x) * t, y + (v - y) * t];
+  }
+  return points.map((corner, i) => {
+    const start = inset(corner, points[(i + 3) % 4]);
+    const end = inset(corner, points[(i + 1) % 4]);
+    return `${i ? 'L' : 'M'}${start} Q${corner} ${end}`;
+  }).join(' ') + 'Z';
+}
 
 export function artwork(model, options = {}) {
   const { family } = boardFont(model);
@@ -223,7 +246,7 @@ export function artwork(model, options = {}) {
     const caption = captions?.groups.get(group);
     const c = color(group.color);
     return `<g ${accessibility('groups', group, interactive)}>
-      <polygon points="${poly(points)}" fill="${c}" fill-opacity=".7" stroke="${picked(group) ? shade(c, -.4) : c}" stroke-width="${picked(group) ? 2.5 : 1}" stroke-linejoin="round"/>
+      <path d="${roundedGroup(points)}" fill="${c}" fill-opacity=".7" stroke="${picked(group) ? shade(c, -.4) : c}" stroke-width="${picked(group) ? 2.5 : 1}"/>
       ${labels && group.label ? layer('groups', group, `<text class="group-label" transform="translate(${caption.start} ${caption.baseline}) rotate(${edgeAngle * 180 / Math.PI})" fill="#17191f" font-weight="700" font-size="${caption.size}">${esc(group.label)}</text>`) : ''}
     </g>`;
   });
@@ -240,7 +263,7 @@ export function artwork(model, options = {}) {
     const line = poly(points);
     return layer('edges', edge, `<g ${accessibility('edges', edge, interactive)}>
       ${interactive ? `<polyline points="${line}" fill="none" stroke="transparent" stroke-width="17"/>` : ''}
-      <path d="${path}" fill="none" stroke="#fffaf6" stroke-width="${width+3}" stroke-linejoin="round" pointer-events="none"/>
+      <path class="connector-outline" d="${path}" fill="none" stroke="#fffaf6" stroke-width="${width+3}" stroke-linejoin="round" pointer-events="none"/>
       <path d="${path}" fill="none" stroke="${c}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${edge.style === 'DOTTED' ? '1 5' : edge.style === 'DASHED' ? '8 5' : 'none'}" pointer-events="none"/>
       ${edge.traffic ? `<path class="traffic" d="${path}" fill="none" stroke="white" stroke-width="${width*.7}" stroke-dasharray="5 18" pointer-events="none"/>` : ''}
       ${edge.arrow && edge.both && model.arrows ? `<path class="connector-arrow" d="${arrowPath(edge.arrowSize)}" transform="translate(${points[0]}) rotate(${reverse})" fill="${c}"/>` : ''}
@@ -248,7 +271,7 @@ export function artwork(model, options = {}) {
       ${labels ? [edge.startLabel,edge.label,edge.endLabel].map((text,index) => {
         if (!text) return '';
         const [x,y] = atFraction(points,[.15,.5,.85][index]);
-        return `<text x="${x}" y="${y-8}" text-anchor="middle" fill="${shade(c,-.35)}" font-size="13" paint-order="stroke" stroke="#fffaf6" stroke-width="4">${esc(text)}</text>`;
+        return `<text class="connector-caption" x="${x}" y="${y-8}" text-anchor="middle" fill="${shade(c,-.35)}" font-size="13" paint-order="stroke" stroke="#fffaf6" stroke-width="4">${esc(text)}</text>`;
       }).join('') : ''}
     </g>`);
   });
@@ -261,25 +284,30 @@ export function artwork(model, options = {}) {
       <path class="hover-shape" d="M-50 0 0-27 50 0 0 27Z" fill="none" stroke-width="2" opacity="0"/>
       ${tile(node, icons.get(node.type), illustrations?.has(node.type))}
       ${node.conflict || (node.status && node.status !== 'Unknown') ? `<circle cx="32" cy="-20" r="6" stroke="white" stroke-width="2" fill="${node.conflict ? '#ef8b11' : node.status === 'Online' ? '#119368' : node.status === 'Offline' ? '#d33b40' : '#5974b0'}"><title>${node.conflict ? 'Duplicate IP' : esc(node.status)}</title></circle>` : ''}
-      ${labels ? `<rect x="${-width / 2}" y="30" width="${width}" height="${height}" rx="6" fill="#fff" stroke="#dedee2"/>
-      <text x="0" y="45" text-anchor="middle" fill="#24242b" font-size="14">${esc(label)}</text>
+      ${labels ? `<g class="node-caption"><rect x="${-width / 2}" y="32" width="${width}" height="${height}" rx="9" fill="#282432" opacity=".09"/>
+      <rect class="caption-card${ring ? ' selected' : ''}" x="${-width / 2}" y="30" width="${width}" height="${height}" rx="9" fill="#fff" stroke="${ring ? 'var(--accent)' : '#e5e3e1'}"/>
+      <text x="0" y="45" text-anchor="middle" fill="#24242b" font-size="14" font-weight="700">${esc(label)}</text>
       ${rows.map(subtitleLine).join('')}
       ${serviceRows.length ? `<g class="service-names" transform="translate(0 ${serviceOffset})">
         <path d="M${8 - width / 2} 45 H${width / 2 - 8}" stroke="#e5e2e2"/>
         ${serviceRows.map(subtitleLine).join('')}
-      </g>` : ''}` : ''}
+      </g>` : ''}</g>` : ''}
     </g>`);
   });
+  const paper = model.notes.length ? options.paperID ?? nextPaperID() : '';
   const notes = model.notes.map((note) => {
     const { x, y } = project(note.x, note.y);
-    const rows = note.label.match(/.{1,27}(?:\s|$)|.{1,27}/g) || ['Note'];
-    const width = Math.max(75, Math.max(...rows.map((row) => textWidth(row, family, 13))) + 18);
-    return layer('notes', note, `<g transform="translate(${x} ${y})" ${accessibility('notes', note, interactive)}>
-      <rect x="-6" y="-24" width="${width}" height="${rows.length * 15 + 13}" rx="6" fill="${shade(note.color, .86)}" stroke="${color(note.color)}" stroke-width="${picked(note) ? 2 : 1}"/>
-      ${rows.map((row, index) => `<text x="3" y="${-7 + index * 15}" font-size="13" fill="#513b41">${esc(row.trim())}</text>`).join('')}
+    const { rows, width, height } = captions?.notes.get(note) || noteCaption(note, family);
+    const fill = color(note.color);
+    const [r, g, b] = fill.slice(1).match(/../g).map(value => parseInt(value, 16));
+    const ink = r * .299 + g * .587 + b * .114 < 125 ? '#fff' : '#292427';
+    return layer('notes', note, `<g transform="translate(${x - 6} ${y - 24})" ${accessibility('notes', note, interactive)}>
+      ${drawSticky({ width, height, fill }, paper)}
+      ${interactive ? `<rect class="selection-ring" fill="transparent" width="${width}" height="${height}" opacity="${picked(note) ? 1 : 0}" stroke-width="1.5"/>` : ''}
+      ${rows.map((row, index) => `<text x="${width / 2}" text-anchor="middle" y="${height / 2 + 5 + (index - (rows.length - 1) / 2) * 18}" font-size="14" fill="${ink}">${esc(row)}</text>`).join('')}
     </g>`);
   });
-  return [...groups, ...paths, ...shapes, ...notes, foreground].join('');
+  return [paper ? paperDefs(paper) : '', ...groups, ...paths, ...shapes, ...notes, foreground].join('');
 }
 
 export function bounds(model, captions = captionsFor(model)) {
@@ -308,7 +336,8 @@ export function bounds(model, captions = captionsFor(model)) {
   }
   for (const note of model.notes) {
     const { x, y } = project(note.x, note.y);
-    points.push([x - 10, y - 26], [x + 181, y + 60]);
+    const { width, height } = captions.notes.get(note);
+    points.push([x - 10, y - 26], [x + width, y + height - 14]);
   }
   for (const edge of model.edges) {
     for (const tile of [edge.from, ...(edge.waypoints || []), edge.to]) {
@@ -332,6 +361,6 @@ export function svgFile(model, illustrations = new Map(), fontData = '') {
   const { name, family } = boardFont(model);
   const font = fontData ? `<style>@font-face { font-family: '${name}'; src: url('${esc(fontData)}') format('truetype'); }</style>` : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${box.x - 25} ${box.y - 25} ${width} ${height}" font-family="${family}">
-    <title>${esc(model.name)}</title><defs>${font}${definitions}</defs><rect x="${box.x - 25}" y="${box.y - 25}" width="${width}" height="${height}" fill="#fff"/>${artwork(model, { illustrations, captions })}
+    <title>${esc(model.name)}</title><defs>${font}${definitions}</defs><rect x="${box.x - 25}" y="${box.y - 25}" width="${width}" height="${height}" fill="#fff"/>${artwork(model, { illustrations, captions, paperID: 'iso-note' })}
   </svg>`;
 }
