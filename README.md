@@ -127,6 +127,27 @@ Mode `-check-smtp` memakai jalur koneksi yang sama dengan pengiriman email sampa
 
 Setelah image yang memuat perintah ini terpasang di Portainer, buka **Containers → diagclaw-diagram-ic-1 → Console** dengan `/bin/sh`. Jalankan `/usr/local/bin/diagram-ic -check-smtp` untuk membandingkan hasil dari jaringan container dengan laptop. Perintah ini memakai konfigurasi container yang sudah ada.
 
+### Tes endpoint SMTP dari laptop atau host Docker
+
+Jalankan dari root proyek dengan Node.js 22 atau lebih baru. Skrip tidak melakukan login atau mengirim email. Tanpa argumen, skrip membaca host, port, dan URL aplikasi dari ENV atau `.env` di root proyek.
+
+```powershell
+node scripts/check-smtp.mjs
+node scripts/check-smtp.mjs smtp.example.com 465 diagclaw.example.com
+node scripts/check-smtp.mjs smtp.example.com 587 diagclaw.example.com
+```
+
+Untuk membandingkan dengan jalur jaringan container produksi, jalankan dari terminal Linux **host Docker** yang menjalankan DiagClaw. Ganti host SMTP, port, dan nama domain aplikasi. Perintah berikut hanya memerlukan file skrip dan image Node, tanpa menyalin `.env` atau memasang Node di container aplikasi.
+
+```sh
+docker run --rm -i --network container:diagclaw-diagram-ic-1 \
+  --read-only --cap-drop ALL --security-opt no-new-privileges --user node \
+  node:22-alpine node --input-type=module - smtp.example.com 465 diagclaw.example.com \
+  < scripts/check-smtp.mjs
+```
+
+Port 465 langsung menggunakan TLS. Port 587 melakukan EHLO, STARTTLS, negosiasi TLS, lalu EHLO ulang. Jika gagal, lihat `stage` dan `reason`. Hasil `SMTP ready` memastikan koneksi dan sapaan SMTP berhasil dengan sertifikat terverifikasi. Pengujian ini tidak memeriksa kredensial atau penerimaan pesan oleh kotak masuk.
+
 ### Membaca log email reset di Portainer
 
 Buka **Containers → diagclaw-diagram-ic-1 → Logs**. Cari `Password reset email delivery failed`. Kode HTTP 202 hanya menandakan permintaan diterima aplikasi. Pengiriman email berlangsung setelahnya.

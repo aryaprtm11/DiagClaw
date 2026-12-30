@@ -1,4 +1,5 @@
-FROM node:22-alpine AS frontend
+# Vite emits the same static files for both targets. Run npm natively once.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
