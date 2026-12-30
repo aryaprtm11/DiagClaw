@@ -102,6 +102,21 @@ Ganti contoh dengan domain aplikasi tanpa path dan data penyedia SMTP. Simpan ka
 
 Tanpa konfigurasi SMTP, login dan pendaftaran tetap berjalan. Jika email tidak sampai, periksa folder spam dan log backend untuk kegagalan pengiriman. Penggantian kata sandi mencabut semua sesi server untuk akun tersebut. Draft lokal tetap tersimpan di browser dan sesi offline di perangkat lain dapat bertahan hingga kedaluwarsa atau sampai sesi diperiksa lagi secara online.
 
+### Membaca log email reset di Portainer
+
+Buka **Containers → diagclaw-diagram-ic-1 → Logs**. Cari `Password reset email delivery failed`. Kode HTTP 202 hanya menandakan permintaan diterima aplikasi. Pengiriman email berlangsung setelahnya.
+
+| Contoh log | Yang perlu diperiksa |
+| --- | --- |
+| `stage=connect reason=dns_lookup_failed` | Nama host SMTP dan resolusi DNS dari jaringan container. |
+| `stage=connect reason=timeout` atau `reason=connection_refused` | Port SMTP, koneksi keluar server, dan ketersediaan layanan SMTP. |
+| `stage=starttls` atau `stage=tls` | Mode TLS sesuai port, nama host, masa berlaku sertifikat, dan rantai sertifikat server. |
+| `stage=auth smtp_code=535` | Server menolak autentikasi. Periksa akun SMTP, kata sandi dan izin SMTP akun. |
+| `stage=sender` atau `stage=recipient` | Izin alamat pengirim, alamat tujuan dan kebijakan relay. |
+| `stage=data`, `stage=write` atau `stage=accept` | Periksa log server email pada waktu yang sama untuk mengetahui apakah pesan diterima. |
+
+Log hanya menampilkan tahap dan kategori atau kode balasan SMTP. Jika masih muncul pesan lama tanpa `stage=`, periksa versi image yang berjalan.
+
 ## PostgreSQL
 
 Docker Compose menjalankan DiagClaw dan PostgreSQL. Buka [DiagClaw](http://127.0.0.1:4173/) setelah kedua layanan siap.
