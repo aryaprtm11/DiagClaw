@@ -110,12 +110,15 @@ Buka **Containers → diagclaw-diagram-ic-1 → Logs**. Cari `Password reset ema
 | --- | --- |
 | `stage=connect reason=dns_lookup_failed` | Nama host SMTP dan resolusi DNS dari jaringan container. |
 | `stage=connect reason=timeout` atau `reason=connection_refused` | Port SMTP, koneksi keluar server, dan ketersediaan layanan SMTP. |
-| `stage=starttls` atau `stage=tls` | Mode TLS sesuai port, nama host, masa berlaku sertifikat, dan rantai sertifikat server. |
+| `stage=greeting` atau `stage=hello` | Respons awal server dan jawaban untuk EHLO/HELO. DiagClaw menyapa server dengan nama host dari `DIAGCLAW_PUBLIC_URL`. |
+| `stage=starttls` | Respons server terhadap perintah STARTTLS. Pastikan penyedia mendukung STARTTLS pada port yang dipilih. |
+| `stage=tls_handshake` atau `stage=tls` | Negosiasi TLS setelah STARTTLS atau TLS langsung di port 465. Periksa nama host SMTP, sertifikat dan log koneksi server. |
+| `stage=hello_after_tls` | Respons terhadap EHLO setelah TLS tersambung. Autentikasi belum dimulai. |
 | `stage=auth smtp_code=535` | Server menolak autentikasi. Periksa akun SMTP, kata sandi dan izin SMTP akun. |
 | `stage=sender` atau `stage=recipient` | Izin alamat pengirim, alamat tujuan dan kebijakan relay. |
 | `stage=data`, `stage=write` atau `stage=accept` | Periksa log server email pada waktu yang sama untuk mengetahui apakah pesan diterima. |
 
-Log hanya menampilkan tahap dan kategori atau kode balasan SMTP. Jika masih muncul pesan lama tanpa `stage=`, periksa versi image yang berjalan.
+Log hanya menampilkan tahap dan kategori atau kode balasan SMTP. Jika masih muncul pesan lama tanpa `stage=`, periksa versi image yang berjalan. Untuk `reason=timeout`, cocokkan waktu dan zona waktu log container dengan log server email. DiagClaw memberi waktu 30 detik untuk STARTTLS, termasuk negosiasi TLS dan EHLO kedua, terpisah dari 15 detik untuk sapaan awal dan 15 detik untuk EHLO pertama.
 
 ## PostgreSQL
 

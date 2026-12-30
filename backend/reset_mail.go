@@ -51,7 +51,7 @@ func resetMailerFromEnv() (func(string, string) error, error) {
 			"This link expires in %d minutes and can only be used once.\r\n"+
 			"If you did not request a password reset, you can ignore this email.\r\n",
 			from, email, time.Now().Format(time.RFC1123Z), link.String(), int(resetLifetime.Minutes()))
-		return sendMail(host, port, username, password, from, email, message)
+		return sendMail(host, port, origin.Hostname(), username, password, from, email, message)
 	}, nil
 }
 
@@ -109,33 +109,64 @@ func smtpReason(err error) string {
 	}
 }
 
-func sendMail(host string, port int, username, password, from, recipient, message string) error {
+func sendMail(host string, port int, helloName, username, password, from, recipient, message string) error {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 5*time.Second)
 	if err != nil {
 		return &smtpFailure{"connect", err}
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
-		return &smtpFailure{"deadline", err}
+	// A slow greeting must not consume the TLS or message delivery budget.
+	deadline := func(timeout time.Duration) error {
+		if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+			return &smtpFailure{"deadline", err}
+		}
+		return nil
 	}
+	const tlsTimeout = 30 * time.Second
+	const smtpTimeout = 15 * time.Second
 	config := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
 	if port == 465 {
+		if err := deadline(tlsTimeout); err != nil {
+			return err
+		}
 		secure := tls.Client(conn, config)
 		if err := secure.Handshake(); err != nil {
 			return &smtpFailure{"tls", err}
 		}
 		conn = secure
 	}
+	if err := deadline(smtpTimeout); err != nil {
+		return err
+	}
 	client, err := smtp.NewClient(conn, host)
 	if err != nil {
 		return &smtpFailure{"greeting", err}
 	}
 	defer client.Close()
+	if err := deadline(smtpTimeout); err != nil {
+		return err
+	}
+	if err := client.Hello(helloName); err != nil {
+		return &smtpFailure{"hello", err}
+	}
 	// Allow an unauthenticated mail catcher only on a literal loopback address.
 	if port != 465 && (username != "" || !net.ParseIP(host).IsLoopback()) {
+		if err := deadline(tlsTimeout); err != nil {
+			return err
+		}
 		if err := client.StartTLS(config); err != nil {
+			// net/smtp also sends a fresh EHLO over the upgraded connection.
+			if state, upgraded := client.TLSConnectionState(); upgraded {
+				if !state.HandshakeComplete {
+					return &smtpFailure{"tls_handshake", err}
+				}
+				return &smtpFailure{"hello_after_tls", err}
+			}
 			return &smtpFailure{"starttls", err}
 		}
+	}
+	if err := deadline(smtpTimeout); err != nil {
+		return err
 	}
 	if username != "" {
 		if err := client.Auth(smtp.PlainAuth("", username, password, host)); err != nil {
