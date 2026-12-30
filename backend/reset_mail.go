@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/smtp"
 	"net/textproto"
@@ -17,7 +18,13 @@ import (
 	"time"
 )
 
-func resetMailerFromEnv() (func(string, string) error, error) {
+type smtpEndpoint struct {
+	host   string
+	port   int
+	origin *url.URL
+}
+
+func smtpEndpointFromEnv() (*smtpEndpoint, error) {
 	host := strings.TrimSpace(os.Getenv("DIAGCLAW_SMTP_HOST"))
 	if host == "" {
 		return nil, nil
@@ -25,14 +32,6 @@ func resetMailerFromEnv() (func(string, string) error, error) {
 	port, err := strconv.Atoi(env("DIAGCLAW_SMTP_PORT", "587"))
 	if err != nil || port < 1 || port > 65535 {
 		return nil, errors.New("invalid DIAGCLAW_SMTP_PORT")
-	}
-	from := strings.TrimSpace(os.Getenv("DIAGCLAW_SMTP_FROM"))
-	if !validEmail(from) {
-		return nil, errors.New("set DIAGCLAW_SMTP_FROM to a sender email address")
-	}
-	username, password := os.Getenv("DIAGCLAW_SMTP_USER"), os.Getenv("DIAGCLAW_SMTP_PASSWORD")
-	if (username == "") != (password == "") {
-		return nil, errors.New("set both DIAGCLAW_SMTP_USER and DIAGCLAW_SMTP_PASSWORD")
 	}
 	// Never build recovery links from a request's Host or forwarded headers.
 	origin, err := url.Parse(strings.TrimSpace(os.Getenv("DIAGCLAW_PUBLIC_URL")))
@@ -42,16 +41,54 @@ func resetMailerFromEnv() (func(string, string) error, error) {
 		return nil, errors.New("set DIAGCLAW_PUBLIC_URL to the HTTPS origin of DiagClaw or a local development URL")
 	}
 	origin.Path = "/reset-password"
+	return &smtpEndpoint{host: host, port: port, origin: origin}, nil
+}
+
+func checkSMTPConnection() error {
+	server, err := smtpEndpointFromEnv()
+	if err != nil {
+		return err
+	}
+	if server == nil {
+		return errors.New("set DIAGCLAW_SMTP_HOST to the SMTP server hostname")
+	}
+	start := time.Now()
+	log.Printf("Checking SMTP port %d without AUTH or email delivery", server.port)
+	err = server.withClient(os.Getenv("DIAGCLAW_SMTP_USER") != "", func(client *smtp.Client) error {
+		transport := "local plaintext"
+		if state, ok := client.TLSConnectionState(); ok {
+			transport = tls.VersionName(state.Version)
+		}
+		log.Printf("SMTP ready (%s) in %s", transport, time.Since(start).Round(time.Millisecond))
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("SMTP check failed after %s: %s", time.Since(start).Round(time.Millisecond), mailDiagnostic(err))
+	}
+	return nil
+}
+
+func resetMailerFromEnv() (func(string, string) error, error) {
+	server, err := smtpEndpointFromEnv()
+	if err != nil || server == nil {
+		return nil, err
+	}
+	from := strings.TrimSpace(os.Getenv("DIAGCLAW_SMTP_FROM"))
+	if !validEmail(from) {
+		return nil, errors.New("set DIAGCLAW_SMTP_FROM to a sender email address")
+	}
+	username, password := os.Getenv("DIAGCLAW_SMTP_USER"), os.Getenv("DIAGCLAW_SMTP_PASSWORD")
+	if (username == "") != (password == "") {
+		return nil, errors.New("set both DIAGCLAW_SMTP_USER and DIAGCLAW_SMTP_PASSWORD")
+	}
 	return func(email, token string) error {
-		link := *origin
+		link := *server.origin
 		link.Fragment = "token=" + token
-		message := fmt.Sprintf("From: DiagClaw <%s>\r\nTo: %s\r\nSubject: Reset your DiagClaw password\r\n"+
-			"Date: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
-			"Use this link to choose a new password for DiagClaw:\r\n\r\n%s\r\n\r\n"+
-			"This link expires in %d minutes and can only be used once.\r\n"+
-			"If you did not request a password reset, you can ignore this email.\r\n",
-			from, email, time.Now().Format(time.RFC1123Z), link.String(), int(resetLifetime.Minutes()))
-		return sendMail(host, port, origin.Hostname(), username, password, from, email, message)
+		message, err := resetMessage(from, email, link.String())
+		if err != nil {
+			return &smtpFailure{"compose", err}
+		}
+		return server.sendMail(username, password, from, email, message)
 	}, nil
 }
 
@@ -109,7 +146,8 @@ func smtpReason(err error) string {
 	}
 }
 
-func sendMail(host string, port int, helloName, username, password, from, recipient, message string) error {
+func (s *smtpEndpoint) withClient(authenticated bool, use func(*smtp.Client) error) error {
+	host, port := s.host, s.port
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 5*time.Second)
 	if err != nil {
 		return &smtpFailure{"connect", err}
@@ -146,11 +184,11 @@ func sendMail(host string, port int, helloName, username, password, from, recipi
 	if err := deadline(smtpTimeout); err != nil {
 		return err
 	}
-	if err := client.Hello(helloName); err != nil {
+	if err := client.Hello(s.origin.Hostname()); err != nil {
 		return &smtpFailure{"hello", err}
 	}
 	// Allow an unauthenticated mail catcher only on a literal loopback address.
-	if port != 465 && (username != "" || !net.ParseIP(host).IsLoopback()) {
+	if port != 465 && (authenticated || !net.ParseIP(host).IsLoopback()) {
 		if err := deadline(tlsTimeout); err != nil {
 			return err
 		}
@@ -168,28 +206,37 @@ func sendMail(host string, port int, helloName, username, password, from, recipi
 	if err := deadline(smtpTimeout); err != nil {
 		return err
 	}
-	if username != "" {
-		if err := client.Auth(smtp.PlainAuth("", username, password, host)); err != nil {
-			return &smtpFailure{"auth", err}
-		}
-	}
-	if err := client.Mail(from); err != nil {
-		return &smtpFailure{"sender", err}
-	}
-	if err := client.Rcpt(recipient); err != nil {
-		return &smtpFailure{"recipient", err}
-	}
-	out, err := client.Data()
-	if err != nil {
-		return &smtpFailure{"data", err}
-	}
-	if _, err := out.Write([]byte(message)); err != nil {
-		return &smtpFailure{"write", err}
-	}
-	if err := out.Close(); err != nil {
-		return &smtpFailure{"accept", err}
+	if err := use(client); err != nil {
+		return err
 	}
 	// The relay already accepted DATA. A disconnect during QUIT does not undo it.
 	_ = client.Quit()
 	return nil
+}
+
+func (s *smtpEndpoint) sendMail(username, password, from, recipient, message string) error {
+	return s.withClient(username != "", func(client *smtp.Client) error {
+		if username != "" {
+			if err := client.Auth(smtp.PlainAuth("", username, password, s.host)); err != nil {
+				return &smtpFailure{"auth", err}
+			}
+		}
+		if err := client.Mail(from); err != nil {
+			return &smtpFailure{"sender", err}
+		}
+		if err := client.Rcpt(recipient); err != nil {
+			return &smtpFailure{"recipient", err}
+		}
+		out, err := client.Data()
+		if err != nil {
+			return &smtpFailure{"data", err}
+		}
+		if _, err := out.Write([]byte(message)); err != nil {
+			return &smtpFailure{"write", err}
+		}
+		if err := out.Close(); err != nil {
+			return &smtpFailure{"accept", err}
+		}
+		return nil
+	})
 }

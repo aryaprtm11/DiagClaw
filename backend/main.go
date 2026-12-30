@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"io/fs"
 	"log"
 	"net"
@@ -13,6 +14,17 @@ import (
 )
 
 func main() {
+	checkSMTP := flag.Bool("check-smtp", false, "check SMTP and TLS only, without logging in or sending mail")
+	flag.Parse()
+	if err := loadLocalSMTP(); err != nil {
+		log.Fatal(err)
+	}
+	if *checkSMTP {
+		if err := checkSMTPConnection(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	token := os.Getenv("DIAGRAM_IC_TOKEN")
 	if token != "" && len(token) < 16 {
 		log.Fatal("DIAGRAM_IC_TOKEN must contain at least 16 characters")
@@ -37,6 +49,10 @@ func main() {
 	auth.sendReset, err = resetMailerFromEnv()
 	if err != nil {
 		log.Printf("Password recovery disabled: %v", err)
+	} else if auth.sendReset == nil {
+		log.Print("Password recovery disabled: DIAGCLAW_SMTP_HOST is not configured")
+	} else {
+		log.Print("Password recovery configured")
 	}
 	frontend := os.DirFS(env("DIAGRAM_IC_FRONTEND_DIR", "../frontend/dist"))
 	server := &http.Server{

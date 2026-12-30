@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reset your DiagClaw password</title>
+  <style>
+    @media only screen and (max-width: 520px) {
+      .outer { padding: 16px 10px !important; }
+      .content { padding: 26px 22px !important; }
+      .title { font-size: 26px !important; line-height: 32px !important; }
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;background-color:#f6f3f0;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">Your one-time reset link expires in {{.Minutes}} minutes.</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f6f3f0">
+    <tr><td class="outer" align="center" style="padding:40px 16px;">
+      <!--[if mso]><table role="presentation" width="560" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="max-width:560px;border:1px solid #e8dfda;border-radius:20px;border-spacing:0;overflow:hidden;">
+        <tr><td bgcolor="#fff4ee" style="border-radius:19px 19px 0 0;">
+          <img src="cid:reset-header@diagclaw" alt="DiagClaw" width="560" style="display:block;width:100%;height:auto;border:0;border-radius:19px 19px 0 0;font: bold 24px Georgia,serif;color:#302220;">
+        </td></tr>
+        <tr><td class="content" align="left" style="padding:34px 40px 36px;font-family:Arial,Helvetica,sans-serif;color:#302422;">
+          <h1 class="title" style="margin:0 0 14px;font-size:32px;line-height:38px;font-weight:700;letter-spacing:-1px;">Reset your password</h1>
+          <p style="margin:0 0 26px;color:#5e514e;font-size:16px;line-height:25px;">Use this one-time link to choose a new password for your DiagClaw account. It expires in <strong style="color:#302422;">{{.Minutes}} minutes</strong>.</p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+            <tr><td align="center" bgcolor="#aa3034" style="border-radius:10px;mso-padding-alt:15px 20px;">
+              <a href="{{.Link}}" target="_blank" rel="noreferrer" style="display:block;padding:15px 20px;font:bold 16px/22px Arial,Helvetica,sans-serif;text-align:center;text-decoration:none;color:#ffffff;border-radius:10px;">Reset password&nbsp;&nbsp;&#8594;</a>
+            </td></tr>
+          </table>
+          <div style="margin:30px 0 22px;border-top:1px solid #ebe5e1;font-size:1px;line-height:1px;">&nbsp;</div>
+          <p style="margin:0 0 5px;font-size:14px;line-height:20px;font-weight:bold;">Didn&rsquo;t request a reset?</p>
+          <p style="margin:0;color:#736662;font-size:14px;line-height:21px;">You can ignore this email. Your password will stay the same.</p>
+        </td></tr>
+      </table>
+      <!--[if mso]></td></tr></table><![endif]-->
+    </td></tr>
+  </table>
+</body>
+</html>

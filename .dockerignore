@@ -1,4 +1,9 @@
 .git
+.env
+**/.env
+.env.*
+**/.env.*
+.go-build
 .diagram-data
 node_modules
 **/node_modules

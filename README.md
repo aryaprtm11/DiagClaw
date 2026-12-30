@@ -102,6 +102,31 @@ Ganti contoh dengan domain aplikasi tanpa path dan data penyedia SMTP. Simpan ka
 
 Tanpa konfigurasi SMTP, login dan pendaftaran tetap berjalan. Jika email tidak sampai, periksa folder spam dan log backend untuk kegagalan pengiriman. Penggantian kata sandi mencabut semua sesi server untuk akun tersebut. Draft lokal tetap tersimpan di browser dan sesi offline di perangkat lain dapat bertahan hingga kedaluwarsa atau sampai sesi diperiksa lagi secara online.
 
+### Tes SMTP lokal
+
+Untuk mencoba halaman [Forgot password](http://127.0.0.1:4173/forgot-password) dengan email sungguhan, isi lima variabel `DIAGCLAW_SMTP_*` pada `.env` di root proyek. Jalankan `go -C backend run .` dari root atau `go run .` dari folder `backend`. Setelah mengubah file, hentikan server lama dengan Ctrl+C dan jalankan kembali. Pastikan log menunjukkan `Password recovery configured`. Gunakan alamat yang sudah terdaftar di aplikasi lokal.
+
+Saat dijalankan dari folder modul Go pada alamat loopback, backend membaca hanya pengaturan SMTP dari `../.env`. Gunakan satu `NAMA=nilai` per baris, dengan tanda kutip opsional dan tanpa komentar di ujung baris. Nilai di terminal diprioritaskan. Jika host SMTP di terminal berbeda, backend mengabaikan konfigurasi file. URL reset lokal mengikuti alamat dan port backend, kecuali `DIAGCLAW_PUBLIC_URL` disetel langsung di terminal. Untuk Vite, atur URL ini ke alamat frontend lokal. URL produksi dan database dalam file tidak dipakai oleh proses Go lokal. Docker Compose tetap memakai pengaturan stack.
+
+Dari folder `backend`, jalankan tes berikut. Cukup gunakan Go. Akun uji dibuat di direktori sementara dan email ditangkap di memori oleh server SMTP di `127.0.0.1`. Tes memeriksa pengiriman, tautan reset, penggantian kata sandi, dan login ulang.
+
+```powershell
+go test -v -count=1 -run '^TestLocalSMTP' .
+```
+
+Untuk memeriksa koneksi ke penyedia email dari PowerShell, ganti contoh berikut dengan host dan domain yang sesuai. Gunakan jendela PowerShell baru agar pengaturan tes terpisah dari sesi pengembangan.
+
+```powershell
+$env:DIAGCLAW_SMTP_HOST = "smtp.example.com"
+$env:DIAGCLAW_SMTP_PORT = "587"
+$env:DIAGCLAW_PUBLIC_URL = "https://diagclaw.example.com"
+go run . -check-smtp
+```
+
+Mode `-check-smtp` memakai jalur koneksi yang sama dengan pengiriman email sampai sapaan SMTP dan negosiasi TLS selesai. Mode ini tidak membuka database, tidak menjalankan HTTP, tidak login dan tidak mengirim email. Host loopback tanpa pengguna SMTP bisa memakai koneksi lokal tanpa TLS untuk penampung email. Hasil `SMTP ready` hanya berlaku untuk jaringan tempat perintah dijalankan. Tutup jendela PowerShell setelah pengujian untuk membuang variabel sementara.
+
+Setelah image yang memuat perintah ini terpasang di Portainer, buka **Containers → diagclaw-diagram-ic-1 → Console** dengan `/bin/sh`. Jalankan `/usr/local/bin/diagram-ic -check-smtp` untuk membandingkan hasil dari jaringan container dengan laptop. Perintah ini memakai konfigurasi container yang sudah ada.
+
 ### Membaca log email reset di Portainer
 
 Buka **Containers → diagclaw-diagram-ic-1 → Logs**. Cari `Password reset email delivery failed`. Kode HTTP 202 hanya menandakan permintaan diterima aplikasi. Pengiriman email berlangsung setelahnya.

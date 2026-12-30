@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/textproto"
+	"net/url"
 	"strings"
 	"syscall"
 	"testing"
@@ -100,7 +101,8 @@ func TestResetSMTPDelivery(t *testing.T) {
 				}
 				done <- nil
 			}()
-			err = sendMail("127.0.0.1", listener.Addr().(*net.TCPAddr).Port, "app.example.com", username, "", "sender@example.com", "owner@example.com", "Test message\r\n")
+			server := smtpEndpoint{host: "127.0.0.1", port: listener.Addr().(*net.TCPAddr).Port, origin: &url.URL{Host: "app.example.com"}}
+			err = server.sendMail(username, "", "sender@example.com", "owner@example.com", "Test message\r\n")
 			if serverErr := <-done; serverErr != nil {
 				t.Fatal(serverErr)
 			}
