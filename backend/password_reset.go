@@ -43,8 +43,10 @@ func (a *authentication) forgotPassword(w http.ResponseWriter, r *http.Request) 
 			ok, err := a.saveReset(ctx, email, digestToken(token), time.Now().UTC().Add(resetLifetime))
 			if err != nil {
 				log.Print("Could not save password reset request")
-			} else if ok && a.sendReset(email, token) != nil {
-				log.Print("Password reset email delivery failed. Check SMTP configuration and connectivity.")
+			} else if ok {
+				if err := a.sendReset(email, token); err != nil {
+					log.Printf("Password reset email delivery failed. %s", mailDiagnostic(err))
+				}
 			}
 		}()
 	default:

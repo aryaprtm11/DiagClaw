@@ -2,14 +2,18 @@ package main
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -51,50 +55,110 @@ func resetMailerFromEnv() (func(string, string) error, error) {
 	}, nil
 }
 
+type smtpFailure struct {
+	stage string
+	cause error
+}
+
+func (e *smtpFailure) Error() string {
+	return "stage=" + e.stage + " " + smtpReason(e.cause)
+}
+
+// SMTP replies can echo addresses, message contents or credentials. Only log
+// the operation we performed, a fixed category and numeric SMTP reply codes.
+func mailDiagnostic(err error) string {
+	var failure *smtpFailure
+	if errors.As(err, &failure) {
+		return failure.Error()
+	}
+	return "stage=unknown " + smtpReason(err)
+}
+
+func smtpReason(err error) string {
+	var reply *textproto.Error
+	var dns *net.DNSError
+	var timeout net.Error
+	var hostname x509.HostnameError
+	var authority x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	var handshake tls.RecordHeaderError
+	switch {
+	case errors.As(err, &reply):
+		return "smtp_code=" + strconv.Itoa(reply.Code)
+	case errors.As(err, &dns):
+		if dns.IsTimeout {
+			return "reason=dns_timeout"
+		}
+		return "reason=dns_lookup_failed"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "reason=timeout"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "reason=connection_refused"
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "reason=connection_closed"
+	case errors.As(err, &hostname):
+		return "reason=tls_hostname_mismatch"
+	case errors.As(err, &authority):
+		return "reason=tls_unknown_authority"
+	case errors.As(err, &invalid):
+		return "reason=tls_invalid_certificate"
+	case errors.As(err, &handshake):
+		return "reason=tls_invalid_record"
+	default:
+		return "reason=unknown"
+	}
+}
+
 func sendMail(host string, port int, username, password, from, recipient, message string) error {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 5*time.Second)
 	if err != nil {
-		return err
+		return &smtpFailure{"connect", err}
 	}
 	defer conn.Close()
 	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
-		return err
+		return &smtpFailure{"deadline", err}
 	}
 	config := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
 	if port == 465 {
-		conn = tls.Client(conn, config)
+		secure := tls.Client(conn, config)
+		if err := secure.Handshake(); err != nil {
+			return &smtpFailure{"tls", err}
+		}
+		conn = secure
 	}
 	client, err := smtp.NewClient(conn, host)
 	if err != nil {
-		return err
+		return &smtpFailure{"greeting", err}
 	}
 	defer client.Close()
 	// Allow an unauthenticated mail catcher only on a literal loopback address.
 	if port != 465 && (username != "" || !net.ParseIP(host).IsLoopback()) {
 		if err := client.StartTLS(config); err != nil {
-			return err
+			return &smtpFailure{"starttls", err}
 		}
 	}
 	if username != "" {
 		if err := client.Auth(smtp.PlainAuth("", username, password, host)); err != nil {
-			return err
+			return &smtpFailure{"auth", err}
 		}
 	}
 	if err := client.Mail(from); err != nil {
-		return err
+		return &smtpFailure{"sender", err}
 	}
 	if err := client.Rcpt(recipient); err != nil {
-		return err
+		return &smtpFailure{"recipient", err}
 	}
 	out, err := client.Data()
 	if err != nil {
-		return err
+		return &smtpFailure{"data", err}
 	}
 	if _, err := out.Write([]byte(message)); err != nil {
-		return err
+		return &smtpFailure{"write", err}
 	}
 	if err := out.Close(); err != nil {
-		return err
+		return &smtpFailure{"accept", err}
 	}
-	return client.Quit()
+	// The relay already accepted DATA. A disconnect during QUIT does not undo it.
+	_ = client.Quit()
+	return nil
 }
